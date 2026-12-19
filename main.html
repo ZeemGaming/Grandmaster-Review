@@ -635,6 +635,11 @@
 
         // Engine state
         const JS_MAX_SEARCH_DEPTH = 3;
+        const JS_SEARCH_NODE_BUDGET = 120000;
+        const JS_SEARCH_TIME_BUDGET_MS = 250;
+        let jsSearchNodes = 0;
+        let jsSearchDeadline = 0;
+        let jsSearchBudgetHit = false;
         let engineVersion = 'stockfish-19';
         let engineRunning = true;
         let targetDepth = 18;
@@ -917,7 +922,14 @@
         }
 
         function minimax(chess, depth, alpha, beta, maximizing) {
+            if (jsSearchBudgetHit) return evaluateBoardStatic(chess);
             nodesVisited++;
+            jsSearchNodes++;
+            if ((jsSearchNodes & 63) === 0 &&
+                (jsSearchNodes >= JS_SEARCH_NODE_BUDGET || performance.now() >= jsSearchDeadline)) {
+                jsSearchBudgetHit = true;
+                return evaluateBoardStatic(chess);
+            }
             const ttKey = chess.fen() + '|' + depth + '|' + (maximizing ? 1 : 0);
             if (transpositionTable.has(ttKey)) return transpositionTable.get(ttKey);
 
@@ -939,6 +951,7 @@
                     chess.move(moves[i]);
                     const ev = minimax(chess, depth - 1, alpha, beta, false);
                     chess.undo();
+                    if (jsSearchBudgetHit) return evaluateBoardStatic(chess);
                     if (ev > best) best = ev;
                     if (ev > alpha) alpha = ev;
                     if (beta <= alpha) { cutoff = true; break; }
@@ -949,6 +962,7 @@
                     chess.move(moves[i]);
                     const ev = minimax(chess, depth - 1, alpha, beta, true);
                     chess.undo();
+                    if (jsSearchBudgetHit) return evaluateBoardStatic(chess);
                     if (ev < best) best = ev;
                     if (ev < beta) beta = ev;
                     if (beta <= alpha) { cutoff = true; break; }
@@ -964,6 +978,9 @@
         }
 
         function analyzePositionMultiPV(fen, searchDepth = 1, maxLines = 5) {
+            jsSearchNodes = 0;
+            jsSearchDeadline = performance.now() + JS_SEARCH_TIME_BUDGET_MS;
+            jsSearchBudgetHit = false;
             const temp = new Chess(fen);
             if (temp.game_over()) {
                 const mateScore = temp.in_checkmate() ? (temp.turn() === 'w' ? -99999 : 99999) : 0;
@@ -976,7 +993,14 @@
             const moves = temp.moves({ verbose: true });
             const scored = [];
 
-            for (const mv of moves) {
+            let i = 0;
+            for (; i < moves.length; i++) {
+                const mv = moves[i];
+                if (jsSearchBudgetHit) break;
+                if (performance.now() >= jsSearchDeadline) {
+                    jsSearchBudgetHit = true;
+                    break;
+                }
                 temp.move(mv);
                 const val = minimax(temp, Math.max(0, searchDepth - 1), -Infinity, Infinity, !isMax);
                 const pv = [mv.san];
@@ -999,6 +1023,24 @@
                     isTempting,
                     pv
                 });
+            }
+            if (jsSearchBudgetHit) {
+                // Budget exhausted on a pathological position: stop searching and fill
+                // the remaining displayed lines cheaply instead of freezing the page.
+                for (; i < moves.length && scored.length < maxLines; i++) {
+                    const mv = moves[i];
+                    scored.push({
+                        score: 0,
+                        isMate: false,
+                        mateIn: null,
+                        san: mv.san,
+                        from: mv.from,
+                        to: mv.to,
+                        piece: mv.piece,
+                        isTempting: !!(mv.captured || mv.san.includes('+') || ['d4','e4','d5','e5','c4','c5','f4','f5'].includes(mv.to)),
+                        pv: [mv.san]
+                    });
+                }
             }
 
             scored.sort((a, b) => isMax ? b.score - a.score : a.score - b.score);
@@ -3396,7 +3438,18 @@
                 }
 
                 const chosen = reviewChosenSacrifice(fenBefore, fenAfter, mv);
-                return chosen.sacrifice >= 1 && chosen.left >= 2 && chosen.saved < chosen.left;
+                if (!(chosen.sacrifice >= 1 && chosen.left >= 2 && chosen.saved < chosen.left)) return false;
+                if (!chosen.square) return false;
+                // The sacrifice must be voluntary. If the offered piece is some
+                // other piece that was already profitably capturable before this
+                // move (e.g. a quiet move leaving an old hanging rook en prise),
+                // it is not a new sacrifice. A piece that moves to the offered
+                // square itself may legitimately have been attacked at its origin.
+                if (chosen.square !== mv.to) {
+                    const threatBefore = reviewBestCaptureGain(reviewFlipFen(fenBefore), chosen.square);
+                    if (threatBefore > 0) return false;
+                }
+                return true;
             } catch (e) {
                 return false;
             }
@@ -3423,9 +3476,20 @@
                 isChessCompassGreat(fenBefore, fenAfter, mv, bestBefore, moveIdx);
 
             const cls = classifyDelta(cpLoss, isBest, isBrilliant, isGreat);
+            // A promotion that keeps a clearly winning position (e.g. a8=R in K+P
+            // vs K) must not be punished as an Inaccuracy/Miss because a shallow
+            // search only sees the horizon. Non-promotions and drawing
+            // underpromotions (a8=N) keep the normal delta.
+            const promotionStaysWinning = !!mv.promotion &&
+                evalBeforeForMover >= 400 && evalAfterForMover >= 400;
+            const finalCls = promotionStaysWinning && !isBrilliant &&
+                [CLASSIFICATIONS.inaccuracy, CLASSIFICATIONS.mistake, CLASSIFICATIONS.miss, CLASSIFICATIONS.blunder]
+                    .includes(cls)
+                ? CLASSIFICATIONS.excellent
+                : cls;
             const accuracy = computeMoveAccuracy(evalBeforeForMover, evalAfterForMover);
             return {
-                cls,
+                cls: finalCls,
                 cpLoss,
                 accuracy,
                 isBrilliant,
@@ -3458,19 +3522,29 @@
 
             const currentCls = moveClassifications[moveIdx];
             if (!currentCls || currentCls === CLASSIFICATIONS.book) return false;
+            // Brilliant requires the move itself to be sound: an inaccuracy, mistake,
+            // miss or blunder must never be upgraded just because the opponent then
+            // blundered back. Otherwise an unsound sacrifice becomes "Brilliant" and
+            // contradicts its own near-zero accuracy/counts.
+            if ([CLASSIFICATIONS.inaccuracy, CLASSIFICATIONS.mistake,
+                 CLASSIFICATIONS.miss, CLASSIFICATIONS.blunder].includes(currentCls)) {
+                return false;
+            }
 
-            // Deliberately do not require a good raw evaluation here: a sound sacrifice
-            // often looks bad to a short search and only becomes clearly winning once the
-            // opponent's actual reply is on the board.
+            // Do not require a perfect raw evaluation here: a sound sacrifice can look
+            // slightly inferior to a short search and only become clearly winning once
+            // the opponent's actual reply is on the board.
             const chosen = reviewChosenSacrifice(historyFens[i], historyFens[i + 1], mv);
             if (!(chosen.sacrifice >= 1 && chosen.left >= 2 && chosen.saved < chosen.left)) return false;
             if (!chosen.square) return false;
 
-            // The offer must be voluntary: the piece cannot already have been
-            // profitably capturable before this move.
-            const offeredBeforeSquare = chosen.square === mv.to ? mv.from : chosen.square;
-            const threatBefore = reviewBestCaptureGain(reviewFlipFen(historyFens[i]), offeredBeforeSquare);
-            if (threatBefore > 0) return false;
+            // The offer must be voluntary: a different piece already hanging
+            // before this move is not newly sacrificed (the piece that itself
+            // moved to the offered square may have been attacked at its origin).
+            if (chosen.square !== mv.to) {
+                const threatBefore = reviewBestCaptureGain(reviewFlipFen(historyFens[i]), chosen.square);
+                if (threatBefore > 0) return false;
+            }
 
             // The opponent must have accepted this specific offer, not merely made
             // some unrelated capture elsewhere on the board.
@@ -3872,11 +3946,18 @@
                 if (!test.load(fen)) return 'Invalid FEN string.';
                 const board = test.board();
                 const kings = { w: [], b: [] };
+                const counts = {
+                    w: { total: 0, p: 0, n: 0, b: 0, r: 0, q: 0 },
+                    b: { total: 0, p: 0, n: 0, b: 0, r: 0, q: 0 }
+                };
                 for (let r = 0; r < 8; r++) {
                     for (let c = 0; c < 8; c++) {
                         const p = board[r][c];
                         if (!p) continue;
+                        const side = counts[p.color];
+                        side.total++;
                         if (p.type === 'k') kings[p.color].push([r, c]);
+                        else if (side[p.type] !== undefined) side[p.type]++;
                         if (p.type === 'p' && (r === 0 || r === 7)) {
                             return 'Invalid position: pawns cannot be on the first or last rank.';
                         }
@@ -3884,6 +3965,18 @@
                 }
                 if (kings.w.length !== 1 || kings.b.length !== 1) {
                     return 'Invalid position: need exactly one king per side.';
+                }
+                for (const color of ['w', 'b']) {
+                    const side = counts[color];
+                    if (side.total > 16) {
+                        return 'Invalid position: too many pieces for one side (maximum 16).';
+                    }
+                    if (side.p > 8) {
+                        return 'Invalid position: too many pawns for one side (maximum 8).';
+                    }
+                    if (side.q > 9 || side.r > 10 || side.b > 10 || side.n > 10) {
+                        return 'Invalid position: impossible promoted material.';
+                    }
                 }
                 const [wK, bK] = [kings.w[0], kings.b[0]];
                 if (Math.abs(wK[0] - bK[0]) <= 1 && Math.abs(wK[1] - bK[1]) <= 1) {
