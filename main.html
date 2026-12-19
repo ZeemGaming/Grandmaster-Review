@@ -561,6 +561,14 @@
                             <input id="input-move-anim-speed" type="range" min="0" max="16" step="1" value="4" oninput="onMoveAnimationSpeedChange(this.value)" class="w-full accent-[#81b64c] cursor-pointer">
                             <p class="text-[10px] text-neutral-400">How fast pieces glide from their old square to their new square when stepping through moves. 0 turns it off.</p>
                         </div>
+                        <div class="bg-[#161512] border border-[#36332f] rounded-lg p-3 space-y-2">
+                            <div class="flex items-center justify-between text-xs font-bold text-neutral-200">
+                                <span><i class="fa-solid fa-stopwatch mr-1.5 text-[#81b64c]"></i>Engine Stall Recovery</span>
+                                <span id="engine-stall-wait-val" class="font-mono text-[#81b64c]">1.0s</span>
+                            </div>
+                            <input id="input-engine-stall-wait" type="range" min="100" max="5000" step="100" value="1000" oninput="onEngineStallWaitChange(this.value)" class="w-full accent-[#81b64c] cursor-pointer">
+                            <p class="text-[10px] text-neutral-400">If Stockfish sends no new analysis lines for this long after a position change, the app briefly pauses and resumes it automatically.</p>
+                        </div>
                     </div>
 
                 </div>
@@ -652,6 +660,13 @@
         let stockfishLineDepthFen = null;
         const stockfishLineDepthByMpv = new Map();
         const stockfishLinesByFen = new Map();
+        let engineStallWaitMs = 1000;
+        let engineLastActivityAt = 0;
+        let engineWatchdogTimer = null;
+        let engineWatchdogFen = null;
+        let engineWatchdogProgressDepth = 0;
+        let engineStallRecoveryFen = null;
+        let engineStallRecoveryAttempts = 0;
         let reviewWorker = null;
         let reviewWorkerReady = false;
         let useJsFallback = true;
@@ -705,7 +720,8 @@
                     reviewDepth,
                     arrowCount,
                     liveReviewEnabled,
-                    moveAnimationSpeed
+                    moveAnimationSpeed,
+                    engineStallWaitMs
                 }));
             } catch (e) {}
         }
@@ -727,6 +743,7 @@
                 if (Number.isFinite(s.arrowCount)) arrowCount = Math.min(5, Math.max(1, s.arrowCount));
                 if (typeof s.liveReviewEnabled === 'boolean') liveReviewEnabled = s.liveReviewEnabled;
                 if (Number.isFinite(s.moveAnimationSpeed)) moveAnimationSpeed = Math.min(16, Math.max(0, Math.round(s.moveAnimationSpeed)));
+                if (Number.isFinite(s.engineStallWaitMs)) engineStallWaitMs = Math.min(5000, Math.max(100, Math.round(s.engineStallWaitMs)));
                 if (engineVersion !== 'js-fallback') lastNonFallbackTargetDepth = targetDepth;
                 if (engineVersion === 'js-fallback' && targetDepth > JS_MAX_SEARCH_DEPTH) targetDepth = JS_MAX_SEARCH_DEPTH;
             } catch (e) {}
@@ -1092,6 +1109,7 @@
 
         function initStockfishWorker(versionKey) {
             const initToken = ++engineInitToken;
+            resetEngineWatchdogTracking();
             if (stockfishWorker) {
                 terminateEngineWorker(stockfishWorker);
                 stockfishWorker = null;
@@ -1170,13 +1188,18 @@
                             const nextReq = pendingStockfishAnalysis;
                             pendingStockfishAnalysis = null;
                             if (nextReq) startStockfishSearch(nextReq);
-                            else updateDepthUI();
+                            else { clearEngineWatchdog(); updateDepthUI(); }
                         } else {
                             stockfishSearching = false;
                             stockfishSearchReq = null;
+                            clearEngineWatchdog();
                         }
                     } else if (msg.startsWith('info depth') || msg.startsWith('info currmove')) {
-                        if (!stockfishStopping) parseStockfishInfo(msg);
+                        if (!stockfishStopping) {
+                            const dm = msg.match(/depth (\d+)/);
+                            noteEngineActivity(msg, dm ? parseInt(dm[1], 10) : NaN);
+                            parseStockfishInfo(msg);
+                        }
                     }
                 }, () => activateFallback(`${cfg.label} failed to load`));
                 stockfishWorker.postMessage('uci');
@@ -1316,9 +1339,17 @@
                 stockfishLineDepthFen = req.fen;
                 stockfishLineDepthByMpv.clear();
             }
+            engineLastActivityAt = Date.now();
+            engineWatchdogFen = req.fen;
+            engineWatchdogProgressDepth = 0;
+            if (engineStallRecoveryFen !== req.fen) {
+                engineStallRecoveryFen = req.fen;
+                engineStallRecoveryAttempts = 0;
+            }
             stockfishWorker.postMessage(`setoption name MultiPV value ${req.multiPV}`);
             stockfishWorker.postMessage(`position fen ${req.fen}`);
             stockfishWorker.postMessage(`go depth ${req.depth}`);
+            armEngineWatchdog();
         }
 
         function triggerEngineAnalysis(extending = false) {
@@ -1372,6 +1403,7 @@
                         stockfishStopping = true;
                         stockfishWorker.postMessage('stop');
                     }
+                    armEngineWatchdog();
                 } else {
                     startStockfishSearch(req);
                 }
@@ -1575,9 +1607,92 @@
             } else {
                 btn.innerHTML = `<i class="fa-solid fa-play"></i>`;
                 dot.className = 'w-2.5 h-2.5 rounded-full bg-neutral-500';
+                clearEngineWatchdog();
                 jsAnalysisToken++;
                 if (analysisTimer) { clearTimeout(analysisTimer); analysisTimer = null; }
             }
+        }
+
+        /* =========================================================
+         *  Stockfish Stall Watchdog
+         *  Some devices/webviews stop delivering analysis lines after a move.
+         *  When no line activity arrives for the user-configured wait, emulate
+         *  the manual pause/unpause: stop the search and rerun it.
+         * ========================================================= */
+        function clearEngineWatchdog() {
+            if (engineWatchdogTimer) {
+                clearTimeout(engineWatchdogTimer);
+                engineWatchdogTimer = null;
+            }
+        }
+
+        function resetEngineWatchdogTracking() {
+            clearEngineWatchdog();
+            engineLastActivityAt = 0;
+            engineWatchdogFen = null;
+            engineWatchdogProgressDepth = 0;
+            engineStallRecoveryFen = null;
+            engineStallRecoveryAttempts = 0;
+        }
+
+        function noteEngineActivity(msg, depth) {
+            engineLastActivityAt = Date.now();
+            if (Number.isFinite(depth) && depth > engineWatchdogProgressDepth) {
+                engineWatchdogProgressDepth = depth;
+                engineStallRecoveryAttempts = 0;
+            }
+        }
+
+        function armEngineWatchdog() {
+            clearEngineWatchdog();
+            if (useJsFallback || !engineRunning || editorMode || isReviewingGame || isEvaluatingWorker) return;
+            if (!stockfishWorker || !stockfishReady) return;
+            const wait = Math.min(5000, Math.max(100, engineStallWaitMs));
+            const expectedFen = pendingStockfishAnalysis
+                ? pendingStockfishAnalysis.fen
+                : (stockfishSearchReq ? stockfishSearchReq.fen : historyFens[currentMoveIndex]);
+            engineWatchdogFen = expectedFen;
+            engineWatchdogTimer = setTimeout(() => {
+                engineWatchdogTimer = null;
+                if (useJsFallback || !engineRunning || editorMode || isReviewingGame || isEvaluatingWorker) return;
+                if (!stockfishWorker || !stockfishReady) return;
+                const fen = pendingStockfishAnalysis
+                    ? pendingStockfishAnalysis.fen
+                    : (stockfishSearchReq ? stockfishSearchReq.fen : historyFens[currentMoveIndex]);
+                if (engineWatchdogFen !== fen) { armEngineWatchdog(); return; }
+                if (!stockfishSearching && !stockfishStopping) return;
+                if (Date.now() - engineLastActivityAt < wait) { armEngineWatchdog(); return; }
+                recoverStalledEngine(fen);
+            }, wait);
+        }
+
+        function recoverStalledEngine(fen) {
+            if (!engineRunning || useJsFallback || editorMode || isReviewingGame || isEvaluatingWorker) return;
+            if (!stockfishWorker || !stockfishReady) return;
+            if (engineStallRecoveryFen !== fen) {
+                engineStallRecoveryFen = fen;
+                engineStallRecoveryAttempts = 0;
+            }
+            engineStallRecoveryAttempts++;
+            const baseReq = pendingStockfishAnalysis || stockfishSearchReq;
+            const req = baseReq
+                ? { fen: baseReq.fen, depth: baseReq.depth, multiPV: baseReq.multiPV }
+                : { fen, depth: targetDepth, multiPV: Math.max(3, arrowCount) };
+
+            // Repeated failures mean the worker itself is wedged; recreate it.
+            if (engineStallRecoveryAttempts > 2) {
+                initStockfishWorker(engineVersion);
+                return;
+            }
+
+            engineLastActivityAt = Date.now();
+            // Emulate pause/unpause: stop the stalled search and queue the same
+            // request so it restarts when the engine acknowledges with `bestmove`.
+            pendingStockfishAnalysis = req;
+            stockfishStopping = true;
+            stockfishSearching = true;
+            try { stockfishWorker.postMessage('stop'); } catch (e) {}
+            armEngineWatchdog();
         }
 
         /* =========================================================
@@ -1975,6 +2090,21 @@
             moveAnimationSpeed = Math.min(16, Math.max(0, parseInt(val, 10) || 0));
             updateMoveAnimationSpeedUI();
             saveSettings();
+        }
+
+        function updateEngineStallWaitUI() {
+            const inp = document.getElementById('input-engine-stall-wait');
+            if (inp) inp.value = engineStallWaitMs;
+            const valEl = document.getElementById('engine-stall-wait-val');
+            if (valEl) valEl.textContent = `${(engineStallWaitMs / 1000).toFixed(1)}s`;
+        }
+
+        function onEngineStallWaitChange(val) {
+            engineStallWaitMs = Math.min(5000, Math.max(100, Math.round(parseInt(val, 10) || 1000)));
+            updateEngineStallWaitUI();
+            saveSettings();
+            // Re-arm with the new wait so an in-flight search is judged against it.
+            if (engineRunning && !useJsFallback && stockfishSearching) armEngineWatchdog();
         }
 
         function renderPlayerBars() {
@@ -3976,6 +4106,7 @@
             editorMode = (tab === 'editor');
             if (editorMode) {
                 loadCurrentBoardIntoEditor();
+                clearEngineWatchdog();
                 jsAnalysisToken++;
                 if (analysisTimer) { clearTimeout(analysisTimer); analysisTimer = null; }
             } else {
@@ -4016,6 +4147,7 @@
             const arrowVal = document.getElementById('arrow-count-val');
             if (arrowVal) arrowVal.textContent = arrowCount;
             updateMoveAnimationSpeedUI();
+            updateEngineStallWaitUI();
             updateEngineLinesReservedHeight();
             const liveToggle = document.getElementById('toggle-live-review');
             if (liveToggle) liveToggle.checked = liveReviewEnabled;
