@@ -25,6 +25,7 @@
             aspect-ratio: 1 / 1;
             user-select: none;
             -webkit-user-select: none;
+            -webkit-touch-callout: none;
             border-radius: 6px;
             overflow: hidden;
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
@@ -57,7 +58,7 @@
             z-index: 1;
             opacity: 0.58;
         }
-        .board-wrap { touch-action: none; }
+        .board-wrap, .board-wrap * { touch-action: none; }
         .sq-drag-source { background-color: rgba(255, 255, 102, 0.62) !important; }
         .sq-drag-source .piece-svg { opacity: 0.28; }
         .sq-drag-hover { background-color: rgba(129, 182, 76, 0.55) !important; box-shadow: inset 0 0 0 4px #81b64c !important; }
@@ -143,6 +144,9 @@
             height: 86%;
             pointer-events: none;
             z-index: 2;
+            -webkit-user-drag: none;
+            user-select: none;
+            -webkit-user-select: none;
             filter: drop-shadow(0 2px 2px rgba(0,0,0,0.28));
             transition: transform 0.1s ease;
         }
@@ -687,6 +691,7 @@
         let leftClick = null;
         let pieceDrag = null;
         let dragGhostEl = null;
+        let boardCapturePointerId = null;
         let editorPointer = null;
         let moveAnimationSpeed = 4; // 0 = off, 4 = 1x, 16 = 4x
         let activeMoveAnimations = [];
@@ -2425,7 +2430,28 @@
             pieceDrag = null;
         }
 
-        function cancelBoardPointerGesture() {
+        function captureBoardPointer(e) {
+            const board = document.getElementById('board-container');
+            if (!board || !e || typeof e.pointerId !== 'number') return;
+            try {
+                board.setPointerCapture(e.pointerId);
+                boardCapturePointerId = e.pointerId;
+            } catch (err) {}
+        }
+
+        function releaseBoardPointerCapture(e) {
+            const board = document.getElementById('board-container');
+            if (!board) return;
+            const id = e && typeof e.pointerId === 'number' ? e.pointerId : boardCapturePointerId;
+            if (id === null || id === undefined) return;
+            try {
+                if (board.hasPointerCapture(id)) board.releasePointerCapture(id);
+            } catch (err) {}
+            if (boardCapturePointerId === id) boardCapturePointerId = null;
+        }
+
+        function cancelBoardPointerGesture(e) {
+            releaseBoardPointerCapture(e);
             cleanupPieceDrag();
             annotationDrag = null;
             annotationPreviewTo = null;
@@ -2447,6 +2473,7 @@
             // Shift/Ctrl/Alt change the annotation color.
             if (e.button === 2) {
                 e.preventDefault();
+                captureBoardPointer(e);
                 annotationDrag = {
                     from: sq,
                     color: getAnnotationColor(e),
@@ -2459,6 +2486,7 @@
             }
             if (e.button !== 0) return;
             e.preventDefault();
+            captureBoardPointer(e);
 
             if (editorMode) {
                 editorPointer = { sq, pointerId: e.pointerId };
@@ -2493,6 +2521,7 @@
 
         function onBoardPointerMove(e) {
             if (pieceDrag) {
+                if (e.pointerId !== pieceDrag.pointerId) return;
                 const drag = pieceDrag;
                 const dx = e.clientX - drag.startX;
                 const dy = e.clientY - drag.startY;
@@ -2506,6 +2535,7 @@
                 return;
             }
             if (annotationDrag) {
+                if (e.pointerId !== annotationDrag.pointerId) return;
                 const sq = getBoardSquareAtPoint(e.clientX, e.clientY);
                 if (sq && sq !== annotationPreviewTo) {
                     annotationPreviewTo = sq;
@@ -2513,14 +2543,29 @@
                 }
                 return;
             }
-            if (leftClick && !leftClick.moved) {
-                const dx = e.clientX - leftClick.startX;
-                const dy = e.clientY - leftClick.startY;
-                if (Math.hypot(dx, dy) >= 4) leftClick.moved = true;
+            if (leftClick) {
+                if (e.pointerId !== leftClick.pointerId) return;
+                if (!leftClick.moved) {
+                    const dx = e.clientX - leftClick.startX;
+                    const dy = e.clientY - leftClick.startY;
+                    if (Math.hypot(dx, dy) >= 4) leftClick.moved = true;
+                }
             }
         }
 
         function onBoardPointerUp(e) {
+            const activePointerId = editorPointer
+                ? editorPointer.pointerId
+                : pieceDrag
+                    ? pieceDrag.pointerId
+                    : annotationDrag
+                        ? annotationDrag.pointerId
+                        : leftClick
+                            ? leftClick.pointerId
+                            : null;
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+            releaseBoardPointerCapture(e);
+
             if (editorPointer) {
                 const sq = editorPointer.sq;
                 editorPointer = null;
@@ -4259,6 +4304,13 @@
             if (boardContainer) {
                 boardContainer.addEventListener('pointerdown', onBoardPointerDown);
                 boardContainer.addEventListener('contextmenu', (e) => e.preventDefault());
+                boardContainer.addEventListener('dragstart', (e) => e.preventDefault());
+                boardContainer.addEventListener('selectstart', (e) => e.preventDefault());
+                // Keep the browser from taking over an in-progress touch drag with
+                // native scrolling/long-press behavior on mobile browsers.
+                boardContainer.addEventListener('touchmove', (e) => {
+                    if (pieceDrag || annotationDrag || editorPointer || leftClick) e.preventDefault();
+                }, { passive: false });
             }
             window.addEventListener('pointermove', onBoardPointerMove);
             window.addEventListener('pointerup', onBoardPointerUp);
