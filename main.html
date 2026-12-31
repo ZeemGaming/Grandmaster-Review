@@ -1076,14 +1076,15 @@
                 loadTimeoutMs: 240000
             },
             'stockfish-16': {
-                label: 'Stockfish 16 (Full NNUE, single-thread WASM)',
+                label: 'Stockfish 16 (Full NNUE, single-thread WASM + network)',
                 shortLabel: 'Stockfish 16 Full',
                 jsUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.js',
                 wasmUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.wasm',
+                nnueUrl: 'https://unpkg.com/stockfish@16.0.0/src/nn-5af11540bbfe.nnue',
                 group: 'full',
                 jsBytes: 25594,
-                totalBytes: 600623,
-                sizeHint: '~601 KB',
+                totalBytes: 40719949,
+                sizeHint: '~40.7 MB',
                 loadTimeoutMs: 240000
             },
             'stockfish-dev': {
@@ -1431,6 +1432,14 @@
             el.className = `hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold ${colorClass}`;
         }
 
+        function applyEngineNnueOptions(worker, cfg) {
+            if (!worker || !cfg || !cfg.nnueUrl) return;
+            try {
+                worker.postMessage(`setoption name EvalFile value ${cfg.nnueUrl}`);
+                worker.postMessage('setoption name Use NNUE value true');
+            } catch (e) {}
+        }
+
         function parseEngineProgressMessage(msg) {
             if (typeof msg !== 'string' || !msg.startsWith('ENGINE_PROGRESS:')) return null;
             try {
@@ -1511,27 +1520,56 @@
     }
     report(true);
     const origFetch=self.fetch?self.fetch.bind(self):null;
-    if(!origFetch)return;
-    self.fetch=async function(input,init){
-        const res=await origFetch(input,init);
-        try{
-            const url=(typeof input==='string')?input:String((input&&input.url)||'');
-            if(!/\\.(wasm|nnue)(?:$|[?#])/i.test(url)||!res||!res.body)return res;
-            if(!baseAdded){baseAdded=true;loaded+=jsBytes;report(true);}
-            const reader=res.body.getReader();
-            const stream=new ReadableStream({
-                async pull(controller){
-                    const chunk=await reader.read();
-                    if(chunk.done){controller.close();return;}
-                    if(chunk.value)loaded+=chunk.value.byteLength;
-                    report(false);
-                    controller.enqueue(chunk.value);
-                },
-                cancel(reason){return reader.cancel(reason);}
-            });
-            return new Response(stream,{status:res.status,statusText:res.statusText,headers:res.headers});
-        }catch(err){return res;}
-    };
+    if(origFetch){
+        self.fetch=async function(input,init){
+            const res=await origFetch(input,init);
+            try{
+                const url=(typeof input==='string')?input:String((input&&input.url)||'');
+                if(!/\\.(wasm|nnue)(?:$|[?#])/i.test(url)||!res||!res.body)return res;
+                if(!baseAdded){baseAdded=true;loaded+=jsBytes;report(true);}
+                const reader=res.body.getReader();
+                const stream=new ReadableStream({
+                    async pull(controller){
+                        const chunk=await reader.read();
+                        if(chunk.done){controller.close();return;}
+                        if(chunk.value)loaded+=chunk.value.byteLength;
+                        report(false);
+                        controller.enqueue(chunk.value);
+                    },
+                    cancel(reason){return reader.cancel(reason);}
+                });
+                return new Response(stream,{status:res.status,statusText:res.statusText,headers:res.headers});
+            }catch(err){return res;}
+        };
+    }
+    if(self.XMLHttpRequest&&self.XMLHttpRequest.prototype){
+        const origOpen=self.XMLHttpRequest.prototype.open;
+        const origSend=self.XMLHttpRequest.prototype.send;
+        self.XMLHttpRequest.prototype.open=function(method,url){
+            try{this.__engineProgressUrl=String(url||'');}catch(e){}
+            return origOpen.apply(this,arguments);
+        };
+        self.XMLHttpRequest.prototype.send=function(){
+            try{
+                const url=this.__engineProgressUrl||'';
+                if(/\\.(wasm|nnue)(?:$|[?#])/i.test(url)){
+                    if(!baseAdded){baseAdded=true;loaded+=jsBytes;report(true);}
+                    let seen=0;
+                    const add=(cur)=>{if(cur>seen){loaded+=cur-seen;seen=cur;report(false);}};
+                    this.addEventListener('progress',(e)=>{add(e&&e.loaded?e.loaded:0);});
+                    this.addEventListener('load',()=>{
+                        try{
+                            const r=this.response;
+                            const len=r?(r.byteLength||r.length||(r.size||0)):0;
+                            if(len>seen){loaded+=len-seen;seen=len;}
+                            report(true);
+                        }catch(e){}
+                    });
+                }
+            }catch(e){}
+            return origSend.apply(this,arguments);
+        };
+    }
 })();`;
         }
 
@@ -1677,6 +1715,27 @@
                 triggerEngineAnalysis(false);
             };
 
+            let mainReady = false;
+            let reviewUciOk = false;
+            let reviewNnueConfigured = false;
+            const configureReviewNnue = () => {
+                if (initToken !== engineInitToken || !cfg.nnueUrl) return;
+                if (!reviewWorker || !reviewUciOk || reviewNnueConfigured) return;
+                reviewNnueConfigured = true;
+                applyEngineNnueOptions(reviewWorker, cfg);
+                reviewWorkerReady = true;
+            };
+            const markMainReady = () => {
+                if (initToken !== engineInitToken) return;
+                if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+                hideAnalysisEngineProgress();
+                mainReady = true;
+                stockfishReady = true;
+                setEngineBadge('Stockfish Ready', 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300');
+                configureReviewNnue();
+                triggerEngineAnalysis(false);
+            };
+
             try {
                 useJsFallback = false;
                 // Worker 1: Main live analysis
@@ -1692,12 +1751,17 @@
                         activateFallback(msg.slice('ENGINE_ERROR:'.length).trim() || `${cfg.label} failed to load`);
                         return;
                     }
+                    if (msg === 'readyok') {
+                        if (!stockfishReady) markMainReady();
+                        return;
+                    }
                     if (msg === 'uciok') {
-                        if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
-                        hideAnalysisEngineProgress();
-                        stockfishReady = true;
-                        setEngineBadge('Stockfish Ready', 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300');
-                        triggerEngineAnalysis(false);
+                        if (cfg.nnueUrl) {
+                            applyEngineNnueOptions(stockfishWorker, cfg);
+                            stockfishWorker.postMessage('isready');
+                        } else {
+                            markMainReady();
+                        }
                     } else if (msg.startsWith('bestmove')) {
                         if (stockfishStopping) {
                             // Old search has finished stopping; start the queued request.
@@ -1733,8 +1797,13 @@
                         return;
                     }
                     if (msg === 'uciok') {
-                        reviewWorkerReady = true;
+                        reviewUciOk = true;
                         reviewWorker.postMessage('setoption name MultiPV value 1');
+                        if (!cfg.nnueUrl) {
+                            reviewWorkerReady = true;
+                        } else if (mainReady) {
+                            configureReviewNnue();
+                        }
                     }
                 }, () => {
                     if (initToken !== engineInitToken) return;
@@ -4726,6 +4795,7 @@
         let botReady = false;
         let botLoading = false;
         let botEngineError = false;
+        let botPendingNnueReady = false;
         let botLoadProgress = { loaded: 0, total: 0 };
         let botUciOptions = {};
         let botStrengthMode = 'max'; // max | elo | skill
@@ -4801,6 +4871,7 @@
             botReady = false;
             botLoading = true;
             botEngineError = false;
+            botPendingNnueReady = false;
             botThinking = false;
             botActiveSearch = null;
             botUciOptions = {};
@@ -4831,6 +4902,7 @@
             botEngineError = true;
             botLoading = false;
             botReady = false;
+            botPendingNnueReady = false;
             botThinking = false;
             botActiveSearch = null;
             if (botWorker) {
@@ -4884,6 +4956,13 @@
             }
 
             if (msg === 'uciok') {
+                const cfg = ENGINE_CONFIGS[botEngineKey];
+                if (cfg && cfg.nnueUrl && botWorker) {
+                    applyEngineNnueOptions(botWorker, cfg);
+                    botPendingNnueReady = true;
+                    botWorker.postMessage('isready');
+                    return;
+                }
                 clearBotLoadTimer();
                 botLoading = false;
                 botReady = true;
@@ -4894,6 +4973,20 @@
             }
 
             if (msg === 'readyok') {
+                if (!botReady && botPendingNnueReady) {
+                    botPendingNnueReady = false;
+                    clearBotLoadTimer();
+                    botLoading = false;
+                    botReady = true;
+                    const cfg = ENGINE_CONFIGS[botEngineKey];
+                    if (cfg && cfg.totalBytes) {
+                        botLoadProgress = { loaded: cfg.totalBytes, total: cfg.totalBytes };
+                    }
+                    applyBotEloRangeFromOptions();
+                    updateBotUI();
+                    maybeStartBotMove();
+                    return;
+                }
                 const active = botActiveSearch;
                 if (!active || active.phase !== 'ready') return;
                 if (active.cancelled || !botReady) {
