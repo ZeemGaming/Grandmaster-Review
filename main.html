@@ -634,6 +634,9 @@
                         <span id="bots-status-text" class="text-xs font-bold text-neutral-200">Open Play Bots to load Stockfish</span>
                     </div>
                     <div class="flex items-center gap-1.5">
+                        <button id="bot-back-btn" onclick="undoBotMove()" title="Take back your last move" class="px-3 h-8 rounded-lg bg-[#2b2926] hover:bg-[#3a3632] text-neutral-200 text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#2b2926]" disabled>
+                            <i class="fa-solid fa-rotate-left"></i> Back
+                        </button>
                         <button onclick="flipBotBoard()" title="Flip Board (F)" class="px-3 h-8 rounded-lg bg-[#2b2926] hover:bg-[#3a3632] text-neutral-200 text-xs font-semibold transition flex items-center gap-1.5">
                             <i class="fa-solid fa-rotate"></i> Flip
                         </button>
@@ -4810,6 +4813,33 @@
             updateBotStatus();
         }
 
+        function canUndoBotMove() {
+            return botHistory.some(m => m.color === botPlayerColor);
+        }
+
+        function undoBotMove() {
+            if (!botHistory.length || !canUndoBotMove()) return;
+            let lastPlayerIdx = -1;
+            for (let i = botHistory.length - 1; i >= 0; i--) {
+                if (botHistory[i].color === botPlayerColor) { lastPlayerIdx = i; break; }
+            }
+            if (lastPlayerIdx < 0) return;
+
+            cancelBotPromotion();
+            cancelBotSearch();
+
+            // Take back the player's last move plus any bot reply after it.
+            const pliesToRemove = botHistory.length - lastPlayerIdx;
+            for (let i = 0; i < pliesToRemove; i++) botGame.undo();
+            botHistory.length = lastPlayerIdx;
+            const lastMove = botHistory[botHistory.length - 1];
+            botLastMove = lastMove ? { from: lastMove.from, to: lastMove.to } : null;
+            botSelectedSquare = null;
+            botInfoText = '';
+            afterBotGameChange();
+            showToast('Took back 1 move', 'info');
+        }
+
         function startNewBotGame() {
             cancelBotSearch();
             cancelBotPromotion();
@@ -5357,12 +5387,18 @@
             }
         }
 
+        function updateBotBackButton() {
+            const btn = document.getElementById('bot-back-btn');
+            if (btn) btn.disabled = !canUndoBotMove();
+        }
+
         function updateBotUI() {
             updateBotStrengthControls();
             updateBotSideButtons();
             updateBotPlayerBars();
             updateBotStatus();
             updateBotEngineNote();
+            updateBotBackButton();
         }
 
         function onBotModeChange() {
