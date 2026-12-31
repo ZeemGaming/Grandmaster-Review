@@ -388,6 +388,15 @@
                             <option value="js-fallback">Built-in JS Engine (Material, max depth 3)</option>
                         </optgroup>
                     </select>
+                    <div id="analysis-engine-progress" class="hidden space-y-1">
+                        <div class="flex items-center justify-between gap-2 text-[10px]">
+                            <span id="analysis-engine-progress-label" class="text-sky-300 font-semibold truncate">Downloading Stockfish…</span>
+                            <span id="analysis-engine-progress-bytes" class="font-mono text-neutral-400 shrink-0"></span>
+                        </div>
+                        <div class="h-1.5 rounded-full bg-[#2b2926] overflow-hidden">
+                            <div id="analysis-engine-progress-bar" class="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-150" style="width:0%"></div>
+                        </div>
+                    </div>
                     <p id="dev-release-note" class="hidden text-[10px] text-sky-300/80"></p>
                     <p class="text-[10px] text-neutral-500">Every Stockfish option loads a real engine build. Full builds embed the full NNUE network (~80–115 MB) and take longer to download. The dev option pulls the newest available Stockfish dev WASM build and shows the latest upstream dev release. The target depth control drives actual UCI search depth. The built-in JS engine is a lightweight fallback capped at depth 3.</p>
                 </div>
@@ -667,6 +676,15 @@
                         <span id="bot-engine-size-hint" class="text-[9px] font-mono text-neutral-500"></span>
                     </div>
                     <select id="bot-engine-select" onchange="onBotEngineSelectChange(this.value)" class="w-full bg-[#211f1c] border border-[#3d3935] rounded-lg px-2 py-1 text-xs font-semibold text-neutral-100 focus:outline-none focus:border-[#81b64c]"></select>
+                    <div id="bot-engine-progress" class="hidden space-y-1 pt-0.5">
+                        <div class="flex items-center justify-between gap-2 text-[10px]">
+                            <span id="bot-engine-progress-label" class="text-sky-300 font-semibold truncate">Downloading Stockfish…</span>
+                            <span id="bot-engine-progress-bytes" class="font-mono text-neutral-400 shrink-0"></span>
+                        </div>
+                        <div class="h-1.5 rounded-full bg-[#2b2926] overflow-hidden">
+                            <div id="bot-engine-progress-bar" class="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-150" style="width:0%"></div>
+                        </div>
+                    </div>
                     <p id="bot-dev-release-note" class="hidden text-[10px] text-sky-300/80"></p>
                 </div>
 
@@ -847,6 +865,8 @@
         let engineStallRecoveryAttempts = 0;
         let reviewWorker = null;
         let reviewWorkerReady = false;
+        let analysisLoadProgress = { loaded: 0, total: 0 };
+        let analysisLoadCfg = null;
         let useJsFallback = true;
         let fetchedGamesList = [];
         const transpositionTable = new Map();
@@ -998,7 +1018,9 @@
                 jsUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-lite-single.js',
                 wasmUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-lite-single.wasm',
                 group: 'lite',
-                sizeHint: '~1.8 MB'
+                jsBytes: 28360,
+                totalBytes: 1874331,
+                sizeHint: '~1.9 MB'
             },
             'stockfish-18': {
                 label: 'Stockfish 18.0.8 (Lite, single-thread WASM)',
@@ -1006,6 +1028,8 @@
                 jsUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.js',
                 wasmUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.wasm',
                 group: 'lite',
+                jsBytes: 21429,
+                totalBytes: 7316840,
                 sizeHint: '~7.3 MB'
             },
             'stockfish-17': {
@@ -1014,6 +1038,8 @@
                 jsUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.js',
                 wasmUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.wasm',
                 group: 'lite',
+                jsBytes: 20672,
+                totalBytes: 7301413,
                 sizeHint: '~7.3 MB'
             },
             'stockfish-19-full': {
@@ -1022,7 +1048,9 @@
                 jsUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-single.js',
                 wasmUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-single.wasm',
                 group: 'full',
-                sizeHint: '~99 MB',
+                jsBytes: 28260,
+                totalBytes: 99197314,
+                sizeHint: '~99.2 MB',
                 loadTimeoutMs: 240000
             },
             'stockfish-18-full': {
@@ -1031,7 +1059,9 @@
                 jsUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-single.js',
                 wasmUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-single.wasm',
                 group: 'full',
-                sizeHint: '~113 MB',
+                jsBytes: 21330,
+                totalBytes: 113013789,
+                sizeHint: '~113.0 MB',
                 loadTimeoutMs: 240000
             },
             'stockfish-17-full': {
@@ -1040,7 +1070,9 @@
                 jsUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-single-a496a04.js',
                 wasmUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-single-a496a04.wasm',
                 group: 'full',
-                sizeHint: '~79 MB',
+                jsBytes: 20593,
+                totalBytes: 79073899,
+                sizeHint: '~79.1 MB',
                 loadTimeoutMs: 240000
             },
             'stockfish-16': {
@@ -1049,7 +1081,9 @@
                 jsUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.js',
                 wasmUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.wasm',
                 group: 'full',
-                sizeHint: '~40 MB net',
+                jsBytes: 25594,
+                totalBytes: 600623,
+                sizeHint: '~601 KB',
                 loadTimeoutMs: 240000
             },
             'stockfish-dev': {
@@ -1059,7 +1093,9 @@
                 jsUrl: 'https://unpkg.com/@lichess-org/stockfish-web@latest/sf_dev.js',
                 wasmUrl: 'https://unpkg.com/@lichess-org/stockfish-web@latest/sf_dev.wasm',
                 group: 'dev',
-                sizeHint: '~132 MB net',
+                jsBytes: 28215,
+                totalBytes: 139065954,
+                sizeHint: '~139.1 MB',
                 loadTimeoutMs: 300000
             },
             'stockfish-11': {
@@ -1068,7 +1104,9 @@
                 jsUrl: 'https://unpkg.com/stockfish@11.0.0/src/stockfish.asm.js',
                 wasmUrl: null,
                 group: 'legacy',
-                sizeHint: '~10 MB'
+                jsBytes: 4831850,
+                totalBytes: 4831850,
+                sizeHint: '~4.8 MB'
             },
             'stockfish-10': {
                 label: 'Stockfish 10.0.2 (ASM.js)',
@@ -1076,9 +1114,36 @@
                 jsUrl: 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js',
                 wasmUrl: null,
                 group: 'legacy',
-                sizeHint: '~3 MB'
+                jsBytes: 1579948,
+                totalBytes: 1579948,
+                sizeHint: '~1.6 MB'
             }
         };
+
+        function formatEngineSize(bytes) {
+            if (!Number.isFinite(bytes) || bytes < 0) return '';
+            if (bytes === 0) return '0 B';
+            if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+            return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+        }
+
+        function engineSizeLabel(cfg) {
+            return cfg && cfg.totalBytes ? formatEngineSize(cfg.totalBytes) : (cfg && cfg.sizeHint) || '';
+        }
+
+        function engineOptionLabel(key) {
+            const cfg = ENGINE_CONFIGS[key];
+            if (!cfg) return key;
+            const size = engineSizeLabel(cfg);
+            return size ? `${cfg.label} · ${size}` : cfg.label;
+        }
+
+        function updateAnalysisEngineOptionLabels() {
+            document.querySelectorAll('#stockfish-version option').forEach(opt => {
+                if (opt.value === 'stockfish-dev') return;
+                if (ENGINE_CONFIGS[opt.value]) opt.textContent = engineOptionLabel(opt.value);
+            });
+        }
         const DEV_NNUE_BASE_URL = 'https://media.githubusercontent.com/media/official-stockfish/networks/master/';
         let latestDevRelease = null;
 
@@ -1366,12 +1431,117 @@
             el.className = `hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold ${colorClass}`;
         }
 
+        function parseEngineProgressMessage(msg) {
+            if (typeof msg !== 'string' || !msg.startsWith('ENGINE_PROGRESS:')) return null;
+            try {
+                const data = JSON.parse(msg.slice('ENGINE_PROGRESS:'.length));
+                if (!data || !Number.isFinite(data.loaded)) return null;
+                return {
+                    loaded: Math.max(0, data.loaded),
+                    total: Number.isFinite(data.total) ? Math.max(0, data.total) : 0
+                };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function renderEngineProgressContent(prefix, cfg, loaded, total) {
+            const labelEl = document.getElementById(`${prefix}-engine-progress-label`);
+            const bytesEl = document.getElementById(`${prefix}-engine-progress-bytes`);
+            const barEl = document.getElementById(`${prefix}-engine-progress-bar`);
+            const totalBytes = total || (cfg && cfg.totalBytes) || 0;
+            const safeLoaded = Math.min(Math.max(0, loaded || 0), totalBytes || Infinity);
+            const pct = totalBytes > 0 ? Math.min(100, Math.floor((safeLoaded / totalBytes) * 100)) : 0;
+            const shortName = cfg ? (cfg.shortLabel || 'Stockfish') : 'Stockfish';
+            const indeterminate = safeLoaded <= 0 && !(cfg && cfg.group === 'legacy');
+            const complete = totalBytes > 0 && safeLoaded >= totalBytes;
+            if (labelEl) {
+                if (complete) labelEl.textContent = `Starting ${shortName}…`;
+                else if (indeterminate || (cfg && cfg.group === 'legacy')) labelEl.textContent = `Loading ${shortName}…`;
+                else labelEl.textContent = `Downloading ${shortName}… ${pct}%`;
+            }
+            if (bytesEl) {
+                bytesEl.textContent = totalBytes > 0 ? `${formatEngineSize(safeLoaded)} / ${formatEngineSize(totalBytes)}` : '';
+            }
+            if (barEl) {
+                const legacy = cfg && cfg.group === 'legacy';
+                const pulse = indeterminate || (legacy && !complete);
+                barEl.style.width = pulse ? '100%' : `${pct}%`;
+                barEl.classList.toggle('animate-pulse', pulse);
+            }
+        }
+
+        function showAnalysisEngineProgress(cfg) {
+            analysisLoadCfg = cfg;
+            analysisLoadProgress = { loaded: 0, total: cfg && cfg.totalBytes || 0 };
+            const wrap = document.getElementById('analysis-engine-progress');
+            if (wrap) wrap.classList.remove('hidden');
+            renderEngineProgressContent('analysis', cfg, 0, analysisLoadProgress.total);
+        }
+
+        function hideAnalysisEngineProgress() {
+            analysisLoadCfg = null;
+            analysisLoadProgress = { loaded: 0, total: 0 };
+            const wrap = document.getElementById('analysis-engine-progress');
+            if (wrap) wrap.classList.add('hidden');
+        }
+
+        function updateAnalysisEngineProgress(data) {
+            if (!analysisLoadCfg || !data) return;
+            const total = data.total || analysisLoadProgress.total || (analysisLoadCfg.totalBytes || 0);
+            analysisLoadProgress = {
+                loaded: Math.max(analysisLoadProgress.loaded, data.loaded || 0),
+                total
+            };
+            renderEngineProgressContent('analysis', analysisLoadCfg, analysisLoadProgress.loaded, total);
+        }
+
+        function buildWorkerProgressBootstrap(cfg) {
+            const total = cfg && Number.isFinite(cfg.totalBytes) ? cfg.totalBytes : 0;
+            const jsBytes = cfg && Number.isFinite(cfg.jsBytes) ? cfg.jsBytes : 0;
+            if (!total) return '';
+            return `(function(){
+    const total=${total},jsBytes=${jsBytes};
+    let loaded=0,baseAdded=false,lastReport=0;
+    function report(force){
+        const now=performance.now();
+        if(!force&&now-lastReport<80)return;
+        lastReport=now;
+        self.postMessage('ENGINE_PROGRESS:'+JSON.stringify({loaded:Math.max(0,Math.min(total,loaded)),total:total}));
+    }
+    report(true);
+    const origFetch=self.fetch?self.fetch.bind(self):null;
+    if(!origFetch)return;
+    self.fetch=async function(input,init){
+        const res=await origFetch(input,init);
+        try{
+            const url=(typeof input==='string')?input:String((input&&input.url)||'');
+            if(!/\\.(wasm|nnue)(?:$|[?#])/i.test(url)||!res||!res.body)return res;
+            if(!baseAdded){baseAdded=true;loaded+=jsBytes;report(true);}
+            const reader=res.body.getReader();
+            const stream=new ReadableStream({
+                async pull(controller){
+                    const chunk=await reader.read();
+                    if(chunk.done){controller.close();return;}
+                    if(chunk.value)loaded+=chunk.value.byteLength;
+                    report(false);
+                    controller.enqueue(chunk.value);
+                },
+                cancel(reason){return reader.cancel(reason);}
+            });
+            return new Response(stream,{status:res.status,statusText:res.statusText,headers:res.headers});
+        }catch(err){return res;}
+    };
+})();`;
+        }
+
         function createLichessWebWorker(cfg, onMsg, onErr) {
             if (!isDevWasmAvailable()) {
                 throw new Error('Stockfish Dev WASM requires cross-origin isolation (serve with COOP + COEP headers); use Stockfish 19 Full locally');
             }
             const source = [
                 '(function(){',
+                buildWorkerProgressBootstrap(cfg),
                 'let sf=null;const queue=[];',
                 "self.onmessage=(e)=>{const cmd=typeof e.data==='string'?e.data:'';if(!cmd)return;if(sf&&sf.uci)sf.uci(cmd);else queue.push(cmd);};",
                 '(async()=>{',
@@ -1418,7 +1588,7 @@
             const cfg = ENGINE_CONFIGS[versionKey];
             if (!cfg) return null;
             if (cfg.kind === 'lichess-web') return createLichessWebWorker(cfg, onMsg, onErr);
-            const wrapper = `importScripts(${JSON.stringify(cfg.jsUrl)});`;
+            const wrapper = `${buildWorkerProgressBootstrap(cfg)}\nimportScripts(${JSON.stringify(cfg.jsUrl)});`;
             const blobUrl = URL.createObjectURL(new Blob([wrapper], { type: 'application/javascript' }));
             // Modern stockfish.js builds resolve their .wasm via the worker location hash.
             const hash = cfg.wasmUrl ? `#${encodeURIComponent(cfg.wasmUrl)}` : '';
@@ -1464,6 +1634,7 @@
                 reviewWorkerReady = false;
             }
             if (versionKey === 'js-fallback' || !ENGINE_CONFIGS[versionKey]) {
+                hideAnalysisEngineProgress();
                 useJsFallback = true;
                 capTargetDepthForFallback();
                 updateDepthUI();
@@ -1473,12 +1644,14 @@
             }
 
             const cfg = ENGINE_CONFIGS[versionKey];
+            showAnalysisEngineProgress(cfg);
             setEngineBadge('Loading Stockfish…', 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300');
             let loadTimer = null;
 
             const activateFallback = (reason) => {
                 if (initToken !== engineInitToken) return;
                 if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+                hideAnalysisEngineProgress();
                 useJsFallback = true;
                 engineVersion = 'js-fallback';
                 stockfishReady = false;
@@ -1510,12 +1683,18 @@
                 stockfishWorker = createEngineWorker(versionKey, (e) => {
                     if (initToken !== engineInitToken) return;
                     const msg = typeof e.data === 'string' ? e.data : '';
+                    const progress = parseEngineProgressMessage(msg);
+                    if (progress) {
+                        updateAnalysisEngineProgress(progress);
+                        return;
+                    }
                     if (msg.startsWith('ENGINE_ERROR:')) {
                         activateFallback(msg.slice('ENGINE_ERROR:'.length).trim() || `${cfg.label} failed to load`);
                         return;
                     }
                     if (msg === 'uciok') {
                         if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+                        hideAnalysisEngineProgress();
                         stockfishReady = true;
                         setEngineBadge('Stockfish Ready', 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300');
                         triggerEngineAnalysis(false);
@@ -1548,6 +1727,7 @@
                 reviewWorker = createEngineWorker(versionKey, (e) => {
                     if (initToken !== engineInitToken) return;
                     const msg = typeof e.data === 'string' ? e.data : '';
+                    if (msg.startsWith('ENGINE_PROGRESS:')) return;
                     if (msg.startsWith('ENGINE_ERROR:')) {
                         reviewWorkerReady = false;
                         return;
@@ -4546,6 +4726,7 @@
         let botReady = false;
         let botLoading = false;
         let botEngineError = false;
+        let botLoadProgress = { loaded: 0, total: 0 };
         let botUciOptions = {};
         let botStrengthMode = 'max'; // max | elo | skill
         let botRating = 2000;
@@ -4625,6 +4806,7 @@
             botUciOptions = {};
             botInfoText = '';
             botEngineName = cfg.shortLabel || cfg.label;
+            botLoadProgress = { loaded: 0, total: cfg.totalBytes || 0 };
             updateBotUI();
             try {
                 botWorker = createEngineWorker(botEngineKey, onBotWorkerMessage, onBotWorkerError);
@@ -4662,6 +4844,16 @@
         function onBotWorkerMessage(e) {
             const msg = typeof e.data === 'string' ? e.data : '';
             if (!msg) return;
+
+            const progress = parseEngineProgressMessage(msg);
+            if (progress) {
+                botLoadProgress = {
+                    loaded: Math.max(botLoadProgress.loaded, progress.loaded || 0),
+                    total: progress.total || botLoadProgress.total || 0
+                };
+                updateBotLoadProgressUI();
+                return;
+            }
 
             if (msg.startsWith('ENGINE_ERROR:')) {
                 onBotWorkerError(msg.slice('ENGINE_ERROR:'.length).trim());
@@ -5250,7 +5442,7 @@
             sel.innerHTML = groups.map(g => {
                 const opts = Object.entries(ENGINE_CONFIGS)
                     .filter(([, c]) => c.group === g.key)
-                    .map(([k, c]) => `<option value="${k}">${escapeHtml(c.label)}</option>`)
+                    .map(([k]) => `<option value="${k}">${escapeHtml(engineOptionLabel(k))}</option>`)
                     .join('');
                 return opts ? `<optgroup label="${g.label}">${opts}</optgroup>` : '';
             }).join('');
@@ -5259,8 +5451,11 @@
 
         function getDevEngineOptionLabel() {
             const base = 'Stockfish Dev (latest WASM build)';
+            const size = engineSizeLabel(ENGINE_CONFIGS['stockfish-dev']);
             const suffix = isDevWasmAvailable() ? '' : ' — needs COOP/COEP';
-            return (latestDevRelease ? `${base} — upstream ${latestDevRelease.tag}` : base) + suffix;
+            return (latestDevRelease ? `${base} — upstream ${latestDevRelease.tag}` : base)
+                + (size ? ` · ${size}` : '')
+                + suffix;
         }
 
         function updateDevEngineLabels() {
@@ -5354,6 +5549,7 @@
             botUciOptions = {};
             botInfoText = '';
             botEngineName = cfg.shortLabel || cfg.label;
+            botLoadProgress = { loaded: 0, total: cfg.totalBytes || 0 };
             botEloRange = { min: 1320, max: 3190 };
             buildBotEngineOptions();
             updateBotUI();
@@ -5369,7 +5565,7 @@
             const cfg = ENGINE_CONFIGS[botEngineKey] || ENGINE_CONFIGS['stockfish-19'];
             const displayName = botEngineName || cfg.shortLabel || cfg.label;
             if (nameEl) nameEl.textContent = displayName;
-            if (sizeEl) sizeEl.textContent = cfg.sizeHint || '';
+            if (sizeEl) sizeEl.textContent = engineSizeLabel(cfg);
             if (badge) badge.textContent = botStrengthShortLabel();
             if (!note) return;
             if (botEngineError) {
@@ -5392,12 +5588,23 @@
             if (btn) btn.disabled = !canUndoBotMove();
         }
 
+        function updateBotLoadProgressUI() {
+            const wrap = document.getElementById('bot-engine-progress');
+            if (!wrap) return;
+            const cfg = ENGINE_CONFIGS[botEngineKey];
+            const show = botLoading && !botEngineError && cfg && cfg.totalBytes;
+            wrap.classList.toggle('hidden', !show);
+            if (!show) return;
+            renderEngineProgressContent('bot', cfg, botLoadProgress.loaded, botLoadProgress.total || cfg.totalBytes);
+        }
+
         function updateBotUI() {
             updateBotStrengthControls();
             updateBotSideButtons();
             updateBotPlayerBars();
             updateBotStatus();
             updateBotEngineNote();
+            updateBotLoadProgressUI();
             updateBotBackButton();
         }
 
@@ -5531,6 +5738,7 @@
 
         window.addEventListener('DOMContentLoaded', () => {
             loadSettings();
+            updateAnalysisEngineOptionLabels();
             initEditorPalette();
             renderPlayerBars();
             const arrowInput = document.getElementById('input-arrow-count');
