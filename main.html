@@ -259,14 +259,18 @@
                 <i class="fa-solid fa-book-open text-[10px]"></i>
                 <span id="opening-name-text">Starting Position</span>
             </span>
+            <div class="inline-flex items-center rounded-lg bg-[#161512] border border-[#36332f] p-0.5" title="Switch between analysis and bot play">
+                <button onclick="switchMainView('analysis')" id="view-btn-analysis" class="px-3 py-1.5 rounded-md bg-[#81b64c] text-white text-xs font-bold transition">Analysis</button>
+                <button onclick="switchMainView('bots')" id="view-btn-bots" class="px-3 py-1.5 rounded-md text-neutral-300 hover:text-white text-xs font-bold transition">Play Bots</button>
+            </div>
             <button onclick="loadSampleGame()" class="px-2.5 py-1.5 rounded-lg bg-[#2b2926] hover:bg-[#383430] border border-[#3d3935] text-xs font-semibold text-neutral-200 transition">
-                <i class="fa-solid fa-play mr-1 text-[#81b64c]"></i>Sample
+                <i class="fa-solid fa-play mr-1 text-[#81b64c]"></i><span class="hidden sm:inline">Sample</span>
             </button>
         </div>
     </header>
 
     <!-- Main Layout -->
-    <main class="flex-1 w-full max-w-[1280px] mx-auto px-3 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+    <main id="analysis-main" class="flex-1 w-full max-w-[1280px] mx-auto px-3 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
 
         <!-- Left Column: Eval Bar + Board + Controls -->
         <section class="lg:col-span-7 flex flex-col items-center w-full">
@@ -364,15 +368,28 @@
                         <span class="text-[9px] font-extrabold tracking-wider text-neutral-400 uppercase">Real builds</span>
                     </div>
                     <select id="stockfish-version" onchange="onEngineVersionSelectChange(this.value)" class="w-full bg-[#211f1c] border border-[#3d3935] rounded-lg px-2 py-1 text-xs font-semibold text-neutral-100 focus:outline-none focus:border-sky-500">
-                        <option value="stockfish-19">Stockfish 19.0.2 (Lite, single-thread WASM)</option>
-                        <option value="stockfish-18">Stockfish 18.0.8 (Lite, single-thread WASM)</option>
-                        <option value="stockfish-17">Stockfish 17.1 (Lite, single-thread WASM)</option>
-                        <option value="stockfish-16">Stockfish 16 (NNUE, single-thread WASM)</option>
-                        <option value="stockfish-11">Stockfish 11 (ASM.js)</option>
-                        <option value="stockfish-10">Stockfish 10.0.2 (ASM.js)</option>
-                        <option value="js-fallback">Built-in JS Engine (Material, max depth 3)</option>
+                        <optgroup label="Lite builds (fast loading)">
+                            <option value="stockfish-19">Stockfish 19.0.2 (Lite, single-thread WASM)</option>
+                            <option value="stockfish-18">Stockfish 18.0.8 (Lite, single-thread WASM)</option>
+                            <option value="stockfish-17">Stockfish 17.1 (Lite, single-thread WASM)</option>
+                        </optgroup>
+                        <optgroup label="Full builds (real NNUE, large download)">
+                            <option value="stockfish-19-full">Stockfish 19.0.2 (Full, single-thread WASM)</option>
+                            <option value="stockfish-18-full">Stockfish 18.0.8 (Full, single-thread WASM)</option>
+                            <option value="stockfish-17-full">Stockfish 17.1 (Full, single-thread WASM)</option>
+                            <option value="stockfish-16">Stockfish 16 (Full NNUE, single-thread WASM)</option>
+                        </optgroup>
+                        <optgroup label="Development build">
+                            <option value="stockfish-dev">Stockfish Dev (latest WASM build)</option>
+                        </optgroup>
+                        <optgroup label="Legacy / fallback">
+                            <option value="stockfish-11">Stockfish 11 (ASM.js)</option>
+                            <option value="stockfish-10">Stockfish 10.0.2 (ASM.js)</option>
+                            <option value="js-fallback">Built-in JS Engine (Material, max depth 3)</option>
+                        </optgroup>
                     </select>
-                    <p class="text-[10px] text-neutral-500">Every Stockfish option loads a real engine build. The target depth control drives actual UCI search depth. The built-in JS engine is a lightweight fallback capped at depth 3.</p>
+                    <p id="dev-release-note" class="hidden text-[10px] text-sky-300/80"></p>
+                    <p class="text-[10px] text-neutral-500">Every Stockfish option loads a real engine build. Full builds embed the full NNUE network (~80–115 MB) and take longer to download. The dev option pulls the newest available Stockfish dev WASM build and shows the latest upstream dev release. The target depth control drives actual UCI search depth. The built-in JS engine is a lightweight fallback capped at depth 3.</p>
                 </div>
 
                 <!-- Multi-PV Lines -->
@@ -580,6 +597,146 @@
         </aside>
     </main>
 
+    <!-- Play Bots Workspace (separate game state + dedicated Stockfish worker) -->
+    <main id="bots-main" class="hidden flex-1 w-full max-w-[1280px] mx-auto px-3 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Left Column: Bot Board -->
+        <section class="lg:col-span-7 flex flex-col items-center w-full">
+            <div class="w-full max-w-[560px]">
+                <!-- Top Player Bar -->
+                <div class="flex items-center justify-between mb-1.5 px-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <div class="w-6 h-6 rounded bg-[#312e2b] flex items-center justify-center text-xs font-bold text-neutral-300" id="bots-top-icon">B</div>
+                        <span id="bots-top-name" class="font-bold text-sm text-neutral-200 truncate">Stockfish</span>
+                        <span id="bots-top-sub" class="text-xs text-neutral-400 truncate"></span>
+                    </div>
+                    <span id="bots-top-tag" class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-bold text-indigo-300">BOT</span>
+                </div>
+
+                <!-- Bot Chessboard -->
+                <div class="board-wrap w-full" id="bots-board-container">
+                    <div id="bots-chessboard" class="chessboard-grid"></div>
+                </div>
+
+                <!-- Bottom Player Bar -->
+                <div class="flex items-center justify-between mt-1.5 px-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <div class="w-6 h-6 rounded bg-[#f0f0f0] flex items-center justify-center text-xs font-bold text-neutral-900" id="bots-bottom-icon">W</div>
+                        <span id="bots-bottom-name" class="font-bold text-sm text-neutral-200 truncate">You</span>
+                        <span id="bots-bottom-sub" class="text-xs text-neutral-400 truncate"></span>
+                    </div>
+                    <span id="bots-bottom-tag" class="px-2 py-0.5 rounded bg-[#81b64c]/20 border border-[#81b64c]/40 text-[10px] font-bold text-[#96bc4b]">YOU</span>
+                </div>
+
+                <!-- Status & Board Controls -->
+                <div class="mt-3 bg-[#211f1c] border border-[#36332f] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span id="bot-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                        <span id="bots-status-text" class="text-xs font-bold text-neutral-200">Open Play Bots to load Stockfish</span>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button onclick="flipBotBoard()" title="Flip Board (F)" class="px-3 h-8 rounded-lg bg-[#2b2926] hover:bg-[#3a3632] text-neutral-200 text-xs font-semibold transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-rotate"></i> Flip
+                        </button>
+                        <button onclick="startNewBotGame()" class="px-3 h-8 rounded-lg bg-[#81b64c] hover:bg-[#96bc4b] text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow">
+                            <i class="fa-solid fa-chess-board"></i> New Game
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right Column: Bot Strength + Game Info -->
+        <aside class="lg:col-span-5 flex flex-col gap-3 w-full">
+            <!-- Strength Card -->
+            <div class="bg-[#211f1c] border border-[#36332f] rounded-xl p-3.5 shadow-lg">
+                <div class="flex items-center justify-between gap-2 mb-2.5">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span id="bot-worker-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                        <span id="bot-engine-name" class="text-xs font-extrabold text-white tracking-tight truncate">Stockfish 19.0.2</span>
+                        <span class="text-[9px] font-extrabold tracking-wider text-neutral-500 uppercase shrink-0">Bot Engine</span>
+                    </div>
+                    <span id="bot-strength-badge" class="px-2 py-0.5 rounded bg-[#81b64c]/20 border border-[#81b64c]/40 text-[10px] font-bold text-[#96bc4b] shrink-0">Maximum strength</span>
+                </div>
+
+                <div class="bg-[#161512] border border-[#36332f] rounded-lg p-2.5 mb-2.5 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-semibold text-neutral-200">Bot engine version</span>
+                        <span id="bot-engine-size-hint" class="text-[9px] font-mono text-neutral-500"></span>
+                    </div>
+                    <select id="bot-engine-select" onchange="onBotEngineSelectChange(this.value)" class="w-full bg-[#211f1c] border border-[#3d3935] rounded-lg px-2 py-1 text-xs font-semibold text-neutral-100 focus:outline-none focus:border-[#81b64c]"></select>
+                    <p id="bot-dev-release-note" class="hidden text-[10px] text-sky-300/80"></p>
+                </div>
+
+                <div class="space-y-2">
+                    <label class="flex items-start gap-2.5 bg-[#161512] border border-[#36332f] hover:border-[#4a4540] rounded-lg p-2.5 cursor-pointer transition">
+                        <input type="radio" name="bot-strength-mode" value="max" onchange="onBotModeChange()" class="mt-0.5 accent-[#81b64c] cursor-pointer">
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-neutral-100">Maximum strength</div>
+                            <div class="text-[10px] text-neutral-400">Full-strength Stockfish with no Elo or skill cap.</div>
+                        </div>
+                    </label>
+
+                    <label class="flex items-start gap-2.5 bg-[#161512] border border-[#36332f] hover:border-[#4a4540] rounded-lg p-2.5 cursor-pointer transition">
+                        <input type="radio" name="bot-strength-mode" value="elo" onchange="onBotModeChange()" class="mt-0.5 accent-[#81b64c] cursor-pointer">
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-neutral-100">Rating cap <span class="text-neutral-500 font-normal">(UCI Elo)</span></div>
+                            <div class="text-[10px] text-neutral-400">Enable Stockfish's rating limiter and choose a target rating.</div>
+                        </div>
+                    </label>
+                    <div id="bot-elo-controls" class="hidden pl-6 pr-1 space-y-2 pb-1">
+                        <div class="flex items-center justify-between text-[11px] text-neutral-300">
+                            <span>Target rating</span>
+                            <span id="bot-rating-value" class="font-mono font-bold text-[#96bc4b]">2000</span>
+                        </div>
+                        <input id="bot-rating-slider" type="range" min="1320" max="3190" step="10" value="2000" oninput="onBotRatingInput(this.value)" onchange="commitBotStrengthSettings()" class="w-full accent-[#81b64c] cursor-pointer">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div id="bot-rating-presets" class="flex flex-wrap gap-1"></div>
+                            <label class="flex items-center gap-1.5 text-[10px] font-bold text-neutral-400 shrink-0">
+                                <span>Custom Elo</span>
+                                <input id="bot-rating-number" type="number" min="1320" max="3190" step="1" value="2000" inputmode="numeric" title="Enter an Elo within Stockfish's supported range" onchange="onBotRatingNumberInput(this.value)" class="w-20 bg-[#161512] border border-[#3d3935] focus:border-[#81b64c] rounded-lg px-2 py-1 text-xs font-mono font-bold text-white text-center focus:outline-none">
+                            </label>
+                        </div>
+                        <div id="bot-rating-range-note" class="text-[10px] text-neutral-500">Engine rating range: 1320–3190. Enter any Elo in this range.</div>
+                    </div>
+
+                    <label class="flex items-start gap-2.5 bg-[#161512] border border-[#36332f] hover:border-[#4a4540] rounded-lg p-2.5 cursor-pointer transition">
+                        <input type="radio" name="bot-strength-mode" value="skill" onchange="onBotModeChange()" class="mt-0.5 accent-[#81b64c] cursor-pointer">
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-neutral-100">Skill level <span class="text-neutral-500 font-normal">(0–20)</span></div>
+                            <div class="text-[10px] text-neutral-400">Use Stockfish's classic skill slider for weaker or stronger play.</div>
+                        </div>
+                    </label>
+                    <div id="bot-skill-controls" class="hidden pl-6 pr-1 space-y-1.5 pb-1">
+                        <div class="flex items-center justify-between text-[11px] text-neutral-300">
+                            <span>Skill level</span>
+                            <span class="font-mono"><span id="bot-skill-value" class="font-bold text-[#96bc4b]">10</span><span class="text-neutral-500"> / 20</span></span>
+                        </div>
+                        <input id="bot-skill-slider" type="range" min="0" max="20" step="1" value="10" oninput="onBotSkillInput(this.value)" onchange="commitBotStrengthSettings()" class="w-full accent-[#81b64c] cursor-pointer">
+                    </div>
+                </div>
+
+                <p class="text-[10px] text-neutral-500 mt-2.5 leading-relaxed">The bot runs in its own dedicated Stockfish worker, completely separate from Analysis, Live Review, and Full Game Review. Strength changes apply on the bot's next move.</p>
+            </div>
+
+            <!-- Game Info Card -->
+            <div class="bg-[#211f1c] border border-[#36332f] rounded-xl p-3.5 shadow-lg">
+                <div class="flex items-center justify-between bg-[#161512] border border-[#36332f] rounded-lg px-3 py-2 mb-2.5">
+                    <span class="text-[11px] font-bold text-neutral-300">Play as</span>
+                    <div class="flex gap-1.5">
+                        <button id="bot-side-white" onclick="setBotPlayerColor('w')" class="px-3 py-1 rounded-lg text-xs font-bold bg-[#f0f0f0] text-neutral-900 transition">White</button>
+                        <button id="bot-side-black" onclick="setBotPlayerColor('b')" class="px-3 py-1 rounded-lg text-xs font-bold bg-[#2b2926] text-neutral-300 hover:bg-[#3a3632] transition">Black</button>
+                    </div>
+                </div>
+
+                <div class="text-[11px] font-bold text-neutral-300 mb-1.5"><i class="fa-solid fa-list-ol mr-1.5 text-[#81b64c]"></i>Game Moves <span id="bot-move-count" class="text-neutral-500 font-mono font-normal"></span></div>
+                <div id="bot-move-list" class="bg-[#161512] border border-[#36332f] rounded-lg p-2 min-h-[150px] max-h-[260px] overflow-y-auto text-neutral-300">
+                    <p class="text-xs text-neutral-500 text-center py-8">Make a move on the board to start your game against Stockfish.</p>
+                </div>
+                <div id="bot-engine-note" class="text-[10px] text-neutral-500 mt-2">Bot engine loads when you open Play Bots.</div>
+            </div>
+        </aside>
+    </main>
+
     <!-- Toast Notification Container -->
     <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
@@ -589,6 +746,15 @@
             <div class="text-xs font-bold text-neutral-300 mb-2 text-center">Promote to</div>
             <div id="promotion-options" class="flex gap-2"></div>
             <button onclick="cancelPromotion()" class="mt-3 w-full py-1.5 rounded-lg bg-[#2b2926] hover:bg-[#3a3632] text-xs font-bold text-neutral-300 transition">Cancel</button>
+        </div>
+    </div>
+
+    <!-- Bot Promotion Chooser -->
+    <div id="bot-promotion-modal" class="hidden fixed inset-0 bg-black/70 z-50 items-center justify-center">
+        <div class="bg-[#211f1c] border border-[#36332f] rounded-xl p-4 shadow-2xl">
+            <div class="text-xs font-bold text-neutral-300 mb-2 text-center">Promote to</div>
+            <div id="bot-promotion-options" class="flex gap-2"></div>
+            <button onclick="cancelBotPromotion()" class="mt-3 w-full py-1.5 rounded-lg bg-[#2b2926] hover:bg-[#3a3632] text-xs font-bold text-neutral-300 transition">Cancel</button>
         </div>
     </div>
 
@@ -824,36 +990,100 @@
          * ========================================================= */
         const ENGINE_CONFIGS = {
             'stockfish-19': {
-                label: 'Stockfish 19.0.2 (Lite WASM)',
+                label: 'Stockfish 19.0.2 (Lite, single-thread WASM)',
+                shortLabel: 'Stockfish 19 Lite',
                 jsUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-lite-single.js',
-                wasmUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-lite-single.wasm'
+                wasmUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-lite-single.wasm',
+                group: 'lite',
+                sizeHint: '~1.8 MB'
             },
             'stockfish-18': {
-                label: 'Stockfish 18.0.8 (Lite WASM)',
+                label: 'Stockfish 18.0.8 (Lite, single-thread WASM)',
+                shortLabel: 'Stockfish 18 Lite',
                 jsUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.js',
-                wasmUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.wasm'
+                wasmUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.wasm',
+                group: 'lite',
+                sizeHint: '~7.3 MB'
             },
             'stockfish-17': {
-                label: 'Stockfish 17.1 (Lite WASM)',
+                label: 'Stockfish 17.1 (Lite, single-thread WASM)',
+                shortLabel: 'Stockfish 17.1 Lite',
                 jsUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.js',
-                wasmUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.wasm'
+                wasmUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.wasm',
+                group: 'lite',
+                sizeHint: '~7.3 MB'
+            },
+            'stockfish-19-full': {
+                label: 'Stockfish 19.0.2 (Full, single-thread WASM)',
+                shortLabel: 'Stockfish 19 Full',
+                jsUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-single.js',
+                wasmUrl: 'https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-single.wasm',
+                group: 'full',
+                sizeHint: '~99 MB',
+                loadTimeoutMs: 240000
+            },
+            'stockfish-18-full': {
+                label: 'Stockfish 18.0.8 (Full, single-thread WASM)',
+                shortLabel: 'Stockfish 18 Full',
+                jsUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-single.js',
+                wasmUrl: 'https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-single.wasm',
+                group: 'full',
+                sizeHint: '~113 MB',
+                loadTimeoutMs: 240000
+            },
+            'stockfish-17-full': {
+                label: 'Stockfish 17.1 (Full, single-thread WASM)',
+                shortLabel: 'Stockfish 17.1 Full',
+                jsUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-single-a496a04.js',
+                wasmUrl: 'https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-single-a496a04.wasm',
+                group: 'full',
+                sizeHint: '~79 MB',
+                loadTimeoutMs: 240000
             },
             'stockfish-16': {
-                label: 'Stockfish 16 (NNUE WASM)',
+                label: 'Stockfish 16 (Full NNUE, single-thread WASM)',
+                shortLabel: 'Stockfish 16 Full',
                 jsUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.js',
-                wasmUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.wasm'
+                wasmUrl: 'https://unpkg.com/stockfish@16.0.0/src/stockfish-nnue-16-single.wasm',
+                group: 'full',
+                sizeHint: '~40 MB net',
+                loadTimeoutMs: 240000
+            },
+            'stockfish-dev': {
+                label: 'Stockfish Dev (latest WASM build)',
+                shortLabel: 'Stockfish Dev',
+                kind: 'lichess-web',
+                jsUrl: 'https://unpkg.com/@lichess-org/stockfish-web@latest/sf_dev.js',
+                wasmUrl: 'https://unpkg.com/@lichess-org/stockfish-web@latest/sf_dev.wasm',
+                group: 'dev',
+                sizeHint: '~132 MB net',
+                loadTimeoutMs: 300000
             },
             'stockfish-11': {
                 label: 'Stockfish 11 (ASM.js)',
+                shortLabel: 'Stockfish 11',
                 jsUrl: 'https://unpkg.com/stockfish@11.0.0/src/stockfish.asm.js',
-                wasmUrl: null
+                wasmUrl: null,
+                group: 'legacy',
+                sizeHint: '~10 MB'
             },
             'stockfish-10': {
                 label: 'Stockfish 10.0.2 (ASM.js)',
+                shortLabel: 'Stockfish 10',
                 jsUrl: 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js',
-                wasmUrl: null
+                wasmUrl: null,
+                group: 'legacy',
+                sizeHint: '~3 MB'
             }
         };
+        const DEV_NNUE_BASE_URL = 'https://media.githubusercontent.com/media/official-stockfish/networks/master/';
+        let latestDevRelease = null;
+
+        function isDevWasmAvailable() {
+            // The dev WASM build is compiled with shared-memory pthreads, so it
+            // needs SharedArrayBuffer / cross-origin isolation (COOP + COEP).
+            return typeof SharedArrayBuffer !== 'undefined';
+        }
 
         function capTargetDepthForFallback() {
             if (targetDepth > JS_MAX_SEARCH_DEPTH) {
@@ -865,6 +1095,12 @@
         function onEngineVersionSelectChange(versionKey) {
             const cfg = ENGINE_CONFIGS[versionKey];
             if (!cfg && versionKey !== 'js-fallback') return;
+            if (versionKey === 'stockfish-dev' && !isDevWasmAvailable()) {
+                const sel = document.getElementById('stockfish-version');
+                if (sel) sel.value = engineVersion;
+                showToast('Stockfish Dev WASM needs COOP/COEP headers; using the latest dev release info only here. Choose Stockfish 19 Full for max strength.', 'error');
+                return;
+            }
             const wasFallback = engineVersion === 'js-fallback';
             engineVersion = versionKey;
             const sel = document.getElementById('stockfish-version');
@@ -899,6 +1135,7 @@
             if (ttStatus) ttStatus.textContent = 'TT: 0 nodes cached';
             showToast(`Switched to ${label} — re-evaluating...`, 'info');
             initStockfishWorker(versionKey);
+            if (versionKey === 'stockfish-dev') updateDevEngineLabels();
         }
 
         /* =========================================================
@@ -1126,9 +1363,58 @@
             el.className = `hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold ${colorClass}`;
         }
 
+        function createLichessWebWorker(cfg, onMsg, onErr) {
+            if (!isDevWasmAvailable()) {
+                throw new Error('Stockfish Dev WASM requires cross-origin isolation (serve with COOP + COEP headers); use Stockfish 19 Full locally');
+            }
+            const source = [
+                '(function(){',
+                'let sf=null;const queue=[];',
+                "self.onmessage=(e)=>{const cmd=typeof e.data==='string'?e.data:'';if(!cmd)return;if(sf&&sf.uci)sf.uci(cmd);else queue.push(cmd);};",
+                '(async()=>{',
+                'try{',
+                `const mod=await import(${JSON.stringify(cfg.jsUrl)});`,
+                'const factory=mod.default;',
+                // Emscripten's pthread worker must be same-origin under COEP;
+                // point it at a local blob module that imports the real build.
+                `const pthreadUrl=URL.createObjectURL(new Blob(['import '+${JSON.stringify(JSON.stringify(cfg.jsUrl))}+';'],{type:'application/javascript'}));`,
+                `const opts={mainScriptUrlOrBlob:pthreadUrl,listen:(line)=>{self.postMessage(line);},onError:(msg)=>{self.postMessage('ENGINE_ERROR: '+msg);}};`,
+                'sf=await factory(opts);',
+                'sf.listen=opts.listen;',
+                'sf.onError=opts.onError;',
+                'const nnueName=sf.getRecommendedNnue?sf.getRecommendedNnue(0):null;',
+                'if(nnueName){',
+                "self.postMessage('info string Loading NNUE network '+nnueName);",
+                `const resp=await fetch(${JSON.stringify(DEV_NNUE_BASE_URL)}+encodeURIComponent(nnueName));`,
+                "if(!resp.ok)throw new Error('NNUE download failed: '+resp.status);",
+                'const buf=new Uint8Array(await resp.arrayBuffer());',
+                'sf.setNnueBuffer(buf,0);',
+                '}',
+                'for(const cmd of queue.splice(0))sf.uci(cmd);',
+                "}catch(err){self.postMessage('ENGINE_ERROR: '+(err&&err.message?err.message:String(err)));}",
+                '})();',
+                '})();'
+            ].join('\n');
+            const blobUrl = URL.createObjectURL(new Blob([source], { type: 'application/javascript' }));
+            let worker;
+            try {
+                // Classic worker + dynamic import() works even from file:// pages
+                // when the page is cross-origin isolated, loading the ES-module build.
+                worker = new Worker(blobUrl);
+            } catch (err) {
+                URL.revokeObjectURL(blobUrl);
+                throw err;
+            }
+            worker._engineBlobUrl = blobUrl;
+            if (onMsg) worker.onmessage = onMsg;
+            worker.onerror = onErr;
+            return worker;
+        }
+
         function createEngineWorker(versionKey, onMsg, onErr) {
             const cfg = ENGINE_CONFIGS[versionKey];
             if (!cfg) return null;
+            if (cfg.kind === 'lichess-web') return createLichessWebWorker(cfg, onMsg, onErr);
             const wrapper = `importScripts(${JSON.stringify(cfg.jsUrl)});`;
             const blobUrl = URL.createObjectURL(new Blob([wrapper], { type: 'application/javascript' }));
             // Modern stockfish.js builds resolve their .wasm via the worker location hash.
@@ -1221,6 +1507,10 @@
                 stockfishWorker = createEngineWorker(versionKey, (e) => {
                     if (initToken !== engineInitToken) return;
                     const msg = typeof e.data === 'string' ? e.data : '';
+                    if (msg.startsWith('ENGINE_ERROR:')) {
+                        activateFallback(msg.slice('ENGINE_ERROR:'.length).trim() || `${cfg.label} failed to load`);
+                        return;
+                    }
                     if (msg === 'uciok') {
                         if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
                         stockfishReady = true;
@@ -1255,6 +1545,10 @@
                 reviewWorker = createEngineWorker(versionKey, (e) => {
                     if (initToken !== engineInitToken) return;
                     const msg = typeof e.data === 'string' ? e.data : '';
+                    if (msg.startsWith('ENGINE_ERROR:')) {
+                        reviewWorkerReady = false;
+                        return;
+                    }
                     if (msg === 'uciok') {
                         reviewWorkerReady = true;
                         reviewWorker.postMessage('setoption name MultiPV value 1');
@@ -1269,9 +1563,9 @@
                     if (initToken === engineInitToken && !stockfishReady) {
                         activateFallback(`${cfg.label} load timed out`);
                     }
-                }, 60000);
+                }, cfg.loadTimeoutMs || 60000);
             } catch (err) {
-                activateFallback('Could not start engine worker');
+                activateFallback(err && err.message ? err.message : 'Could not start engine worker');
             }
         }
 
@@ -4230,6 +4524,924 @@
         }
 
         /* =========================================================
+         *  Bots / Play Mode (isolated Stockfish worker + game state)
+         * ========================================================= */
+        let botEngineKey = 'stockfish-19';
+        let botEngineName = '';
+        let botLoadTimer = null;
+        let currentMainView = 'analysis';
+
+        let botGame = new Chess();
+        let botPlayerColor = 'w';
+        let botOrientation = 'w';
+        let botSelectedSquare = null;
+        let botHistory = [];
+        let botLastMove = null;
+        let botPendingPromotion = null;
+
+        let botWorker = null;
+        let botReady = false;
+        let botLoading = false;
+        let botEngineError = false;
+        let botUciOptions = {};
+        let botStrengthMode = 'max'; // max | elo | skill
+        let botRating = 2000;
+        let botSkill = 10;
+        let botEloRange = { min: 1320, max: 3190 };
+        let botActiveSearch = null; // { fen, phase: 'ready' | 'search', cancelled }
+        let botThinking = false;
+        let botInfoText = '';
+
+        function botSide() {
+            return botPlayerColor === 'w' ? 'b' : 'w';
+        }
+
+        function clampBotRating(value) {
+            const n = value === undefined ? Number(botRating) : Number(value);
+            if (!Number.isFinite(n)) return botEloRange.min;
+            return Math.min(botEloRange.max, Math.max(botEloRange.min, Math.round(n)));
+        }
+
+        function clampBotSkill(value) {
+            const n = value === undefined ? Number(botSkill) : Number(value);
+            if (!Number.isFinite(n)) return 10;
+            return Math.min(20, Math.max(0, Math.round(n)));
+        }
+
+        function getBotUciOption(name) {
+            const target = name.toLowerCase();
+            const key = Object.keys(botUciOptions).find(k => k.toLowerCase() === target);
+            return key ? botUciOptions[key] : null;
+        }
+
+        function loadBotSettings() {
+            try {
+                const raw = localStorage.getItem('grandmaster-review-bots');
+                if (!raw) return;
+                const s = JSON.parse(raw);
+                if (s.playerColor === 'w' || s.playerColor === 'b') botPlayerColor = s.playerColor;
+                if (s.orientation === 'w' || s.orientation === 'b') botOrientation = s.orientation;
+                if (typeof s.engineKey === 'string' && ENGINE_CONFIGS[s.engineKey]) botEngineKey = s.engineKey;
+                if (['max', 'elo', 'skill'].includes(s.strengthMode)) botStrengthMode = s.strengthMode;
+                if (Number.isFinite(s.rating)) botRating = clampBotRating(s.rating);
+                if (Number.isFinite(s.skill)) botSkill = clampBotSkill(s.skill);
+            } catch (e) {}
+        }
+
+        function saveBotSettings() {
+            try {
+                localStorage.setItem('grandmaster-review-bots', JSON.stringify({
+                    playerColor: botPlayerColor,
+                    orientation: botOrientation,
+                    engineKey: botEngineKey,
+                    strengthMode: botStrengthMode,
+                    rating: botRating,
+                    skill: botSkill
+                }));
+            } catch (e) {}
+        }
+
+        function clearBotLoadTimer() {
+            if (botLoadTimer) { clearTimeout(botLoadTimer); botLoadTimer = null; }
+        }
+
+        function ensureBotWorker() {
+            if (!ENGINE_CONFIGS[botEngineKey]) botEngineKey = 'stockfish-19';
+            const cfg = ENGINE_CONFIGS[botEngineKey];
+            if (botWorker && (botReady || botLoading)) return;
+            if (botWorker) {
+                terminateEngineWorker(botWorker);
+                botWorker = null;
+            }
+            clearBotLoadTimer();
+            botReady = false;
+            botLoading = true;
+            botEngineError = false;
+            botThinking = false;
+            botActiveSearch = null;
+            botUciOptions = {};
+            botInfoText = '';
+            botEngineName = cfg.shortLabel || cfg.label;
+            updateBotUI();
+            try {
+                botWorker = createEngineWorker(botEngineKey, onBotWorkerMessage, onBotWorkerError);
+                botWorker.postMessage('uci');
+                botLoadTimer = setTimeout(() => {
+                    if (botLoading && !botReady && botWorker) {
+                        onBotWorkerError(`${cfg.label} load timed out`);
+                    }
+                }, cfg.loadTimeoutMs || 60000);
+            } catch (err) {
+                onBotWorkerError(err && err.message ? err.message : 'Could not start bot worker');
+            }
+        }
+
+        function onBotWorkerError(reason) {
+            clearBotLoadTimer();
+            let detail = '';
+            if (typeof reason === 'string') detail = reason;
+            else if (reason && (reason.message || reason.filename)) {
+                detail = String(reason.message || reason.filename);
+            }
+            botEngineError = true;
+            botLoading = false;
+            botReady = false;
+            botThinking = false;
+            botActiveSearch = null;
+            if (botWorker) {
+                terminateEngineWorker(botWorker);
+                botWorker = null;
+            }
+            updateBotUI();
+            showToast(detail ? `Bot engine error: ${detail}` : 'Bot Stockfish failed to load. Click New Game to retry.', 'error');
+        }
+
+        function onBotWorkerMessage(e) {
+            const msg = typeof e.data === 'string' ? e.data : '';
+            if (!msg) return;
+
+            if (msg.startsWith('ENGINE_ERROR:')) {
+                onBotWorkerError(msg.slice('ENGINE_ERROR:'.length).trim());
+                return;
+            }
+
+            if (msg.startsWith('id name ')) {
+                botEngineName = msg.slice('id name '.length).trim();
+                updateBotUI();
+                return;
+            }
+
+            if (msg.startsWith('option name ')) {
+                const m = msg.match(/^option name (.+?) type (\w+)(.*)$/);
+                if (m) {
+                    const rest = m[3] || '';
+                    const minMatch = rest.match(/\bmin (-?\d+)\b/);
+                    const maxMatch = rest.match(/\bmax (-?\d+)\b/);
+                    const defMatch = rest.match(/\bdefault (-?\d+)\b/);
+                    botUciOptions[m[1]] = {
+                        type: m[2],
+                        min: minMatch ? parseInt(minMatch[1], 10) : null,
+                        max: maxMatch ? parseInt(maxMatch[1], 10) : null,
+                        default: defMatch ? parseInt(defMatch[1], 10) : null
+                    };
+                }
+                return;
+            }
+
+            if (msg === 'uciok') {
+                clearBotLoadTimer();
+                botLoading = false;
+                botReady = true;
+                applyBotEloRangeFromOptions();
+                updateBotUI();
+                maybeStartBotMove();
+                return;
+            }
+
+            if (msg === 'readyok') {
+                const active = botActiveSearch;
+                if (!active || active.phase !== 'ready') return;
+                if (active.cancelled || !botReady) {
+                    botActiveSearch = null;
+                    botThinking = false;
+                    maybeStartBotMove();
+                    return;
+                }
+                active.phase = 'search';
+                botInfoText = '';
+                botWorker.postMessage(`position fen ${active.fen}`);
+                botWorker.postMessage(botStrengthMode === 'max' ? 'go movetime 3000' : 'go movetime 1500');
+                updateBotStatus();
+                return;
+            }
+
+            if (msg.startsWith('info ')) {
+                const active = botActiveSearch;
+                if (!active || active.phase !== 'search' || active.cancelled) return;
+                const dm = msg.match(/\bdepth (\d+)\b/);
+                if (!dm) return;
+                let info = `depth ${dm[1]}`;
+                const mateMatch = msg.match(/\bscore mate (-?\d+)\b/);
+                const cpMatch = msg.match(/\bscore cp (-?\d+)\b/);
+                if (mateMatch) {
+                    info += `, mate ${mateMatch[1]}`;
+                } else if (cpMatch) {
+                    const pawns = parseInt(cpMatch[1], 10) / 100;
+                    info += `, ${pawns > 0 ? '+' : ''}${pawns.toFixed(1)}`;
+                }
+                botInfoText = info;
+                updateBotStatus();
+                return;
+            }
+
+            if (msg.startsWith('bestmove')) {
+                const active = botActiveSearch;
+                if (!active) return;
+                botActiveSearch = null;
+                botThinking = false;
+                const uci = (msg.split(/\s+/)[1] || '').trim();
+                const stale = active.cancelled
+                    || active.fen !== botGame.fen()
+                    || botGame.game_over()
+                    || botGame.turn() !== botSide();
+                if (!stale && uci && uci !== '(none)' && uci !== '0000') {
+                    applyBotUciMove(uci);
+                } else {
+                    renderBotBoard();
+                    updateBotUI();
+                }
+                maybeStartBotMove();
+            }
+        }
+
+        function applyBotEloRangeFromOptions() {
+            const eloOpt = getBotUciOption('UCI_Elo');
+            if (eloOpt && Number.isFinite(eloOpt.min) && Number.isFinite(eloOpt.max) && eloOpt.max > eloOpt.min) {
+                botEloRange = { min: eloOpt.min, max: eloOpt.max };
+            }
+            botRating = clampBotRating(botRating);
+            saveBotSettings();
+        }
+
+        function sendBotStrengthOptions() {
+            if (!botWorker || !botReady) return;
+            const postOpt = (name, value) => botWorker.postMessage(`setoption name ${name} value ${value}`);
+            const skillOpt = getBotUciOption('Skill Level');
+            const limitOpt = getBotUciOption('UCI_LimitStrength');
+            const eloOpt = getBotUciOption('UCI_Elo');
+
+            postOpt('MultiPV', 1);
+            let mode = botStrengthMode;
+            if (mode === 'elo' && (!limitOpt || !eloOpt)) mode = 'skill';
+
+            if (mode === 'max') {
+                if (skillOpt) postOpt('Skill Level', 20);
+                if (limitOpt) postOpt('UCI_LimitStrength', 'false');
+            } else if (mode === 'elo') {
+                if (skillOpt) postOpt('Skill Level', 20);
+                postOpt('UCI_LimitStrength', 'true');
+                postOpt('UCI_Elo', clampBotRating(botRating));
+            } else {
+                if (limitOpt) postOpt('UCI_LimitStrength', 'false');
+                if (skillOpt) postOpt('Skill Level', clampBotSkill(botSkill));
+            }
+        }
+
+        function maybeStartBotMove() {
+            if (!botReady || !botWorker || botActiveSearch) return;
+            if (botGame.game_over() || botGame.turn() !== botSide()) return;
+            botSelectedSquare = null;
+            botInfoText = '';
+            botThinking = true;
+            botActiveSearch = { fen: botGame.fen(), phase: 'ready', cancelled: false };
+            sendBotStrengthOptions();
+            botWorker.postMessage('isready');
+            renderBotBoard();
+            updateBotUI();
+        }
+
+        function cancelBotSearch() {
+            if (!botActiveSearch) return;
+            botActiveSearch.cancelled = true;
+            botThinking = false;
+            if (botActiveSearch.phase === 'search' && botWorker) {
+                try { botWorker.postMessage('stop'); } catch (e) {}
+            }
+            updateBotStatus();
+        }
+
+        function startNewBotGame() {
+            cancelBotSearch();
+            cancelBotPromotion();
+            botGame = new Chess();
+            botHistory = [];
+            botLastMove = null;
+            botSelectedSquare = null;
+            botInfoText = '';
+            ensureBotWorker();
+            renderBotBoard();
+            renderBotMoveList();
+            updateBotUI();
+            if (botReady) maybeStartBotMove();
+        }
+
+        function setBotPlayerColor(color) {
+            if (color !== 'w' && color !== 'b') return;
+            if (color === botPlayerColor) return;
+            botPlayerColor = color;
+            botOrientation = color;
+            saveBotSettings();
+            startNewBotGame();
+            showToast(`You play ${color === 'w' ? 'White' : 'Black'} — new game started`, 'info');
+        }
+
+        function flipBotBoard() {
+            botOrientation = botOrientation === 'w' ? 'b' : 'w';
+            saveBotSettings();
+            renderBotBoard();
+            updateBotPlayerBars();
+        }
+
+        function recordBotMove(mv, color) {
+            botHistory.push({ san: mv.san, from: mv.from, to: mv.to, color });
+            botLastMove = { from: mv.from, to: mv.to };
+            botSelectedSquare = null;
+        }
+
+        function applyBotUciMove(uci) {
+            const from = uci.slice(0, 2);
+            const to = uci.slice(2, 4);
+            const promotion = uci[4] || 'q';
+            const mv = botGame.move({ from, to, promotion });
+            if (!mv) {
+                updateBotUI();
+                return false;
+            }
+            recordBotMove(mv, botSide());
+            afterBotGameChange();
+            return true;
+        }
+
+        function afterBotGameChange() {
+            renderBotBoard();
+            renderBotMoveList();
+            updateBotUI();
+            if (!botGame.game_over() && botGame.turn() === botSide()) {
+                maybeStartBotMove();
+            }
+        }
+
+        function onBotSquareClick(sq) {
+            if (botPendingPromotion) return;
+            if (botGame.game_over()) return;
+            if (botThinking || botGame.turn() !== botPlayerColor) return;
+
+            if (botSelectedSquare === sq) {
+                botSelectedSquare = null;
+                renderBotBoard();
+                return;
+            }
+
+            if (botSelectedSquare) {
+                const fromPiece = botGame.get(botSelectedSquare);
+                const isPromotion = fromPiece && fromPiece.type === 'p' && (
+                    (fromPiece.color === 'w' && sq[1] === '8') ||
+                    (fromPiece.color === 'b' && sq[1] === '1')
+                );
+                if (isPromotion) {
+                    const legalPromo = botGame.moves({ square: botSelectedSquare, verbose: true })
+                        .some(m => m.to === sq && m.promotion);
+                    if (legalPromo) {
+                        openBotPromotion(botSelectedSquare, sq, fromPiece.color);
+                        return;
+                    }
+                }
+                const mv = botGame.move({ from: botSelectedSquare, to: sq, promotion: 'q' });
+                if (mv) {
+                    recordBotMove(mv, botPlayerColor);
+                    afterBotGameChange();
+                    return;
+                }
+            }
+
+            const piece = botGame.get(sq);
+            if (piece && piece.color === botGame.turn() && piece.color === botPlayerColor) {
+                botSelectedSquare = sq;
+            } else {
+                botSelectedSquare = null;
+            }
+            renderBotBoard();
+        }
+
+        function openBotPromotion(from, to, color) {
+            botPendingPromotion = { from, to, color };
+            const modal = document.getElementById('bot-promotion-modal');
+            const options = document.getElementById('bot-promotion-options');
+            options.innerHTML = [['q', 'Q'], ['r', 'R'], ['b', 'B'], ['n', 'N']].map(([code]) => {
+                const key = color + code.toUpperCase();
+                return `<button onclick="completeBotPromotion('${code}')" title="Promote to ${code.toUpperCase()}" class="w-14 h-14 rounded-lg bg-[#161512] hover:bg-[#2f2c28] border border-[#36332f] hover:border-[#81b64c] flex items-center justify-center p-1 transition">${PIECE_SVGS[key]}</button>`;
+            }).join('');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function cancelBotPromotion() {
+            botPendingPromotion = null;
+            const modal = document.getElementById('bot-promotion-modal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function completeBotPromotion(pieceCode) {
+            if (!botPendingPromotion) return;
+            const { from, to } = botPendingPromotion;
+            botPendingPromotion = null;
+            const modal = document.getElementById('bot-promotion-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+            const mv = botGame.move({ from, to, promotion: pieceCode });
+            if (mv) {
+                recordBotMove(mv, botPlayerColor);
+                afterBotGameChange();
+            } else {
+                renderBotBoard();
+            }
+        }
+
+        function renderBotBoard() {
+            const boardEl = document.getElementById('bots-chessboard');
+            if (!boardEl) return;
+            boardEl.innerHTML = '';
+
+            const boardArr = botGame.board();
+            const turn = botGame.turn();
+            const inCheck = botGame.in_check();
+            const legalTargets = new Set();
+            const legalCaptures = new Set();
+
+            if (botSelectedSquare && !botThinking && !botGame.game_over() && turn === botPlayerColor) {
+                botGame.moves({ square: botSelectedSquare, verbose: true }).forEach(m => {
+                    if (m.captured) legalCaptures.add(m.to);
+                    else legalTargets.add(m.to);
+                });
+            }
+
+            const ranks = botOrientation === 'w' ? RANKS : [...RANKS].reverse();
+            const files = botOrientation === 'w' ? FILES : [...FILES].reverse();
+
+            for (let rIdx = 0; rIdx < 8; rIdx++) {
+                for (let fIdx = 0; fIdx < 8; fIdx++) {
+                    const rank = ranks[rIdx];
+                    const file = files[fIdx];
+                    const sq = file + rank;
+                    const isLight = (FILES.indexOf(file) + RANKS.indexOf(rank)) % 2 === 0;
+
+                    const div = document.createElement('div');
+                    let cls = `sq ${isLight ? 'sq-light' : 'sq-dark'}`;
+                    if (botLastMove && (botLastMove.from === sq || botLastMove.to === sq)) {
+                        cls += isLight ? ' sq-last-light' : ' sq-last-dark';
+                    }
+                    if (botSelectedSquare === sq) cls += ' sq-selected';
+                    div.className = cls;
+                    div.dataset.square = sq;
+                    div.addEventListener('click', () => onBotSquareClick(sq));
+
+                    if (fIdx === 0) {
+                        const cr = document.createElement('span');
+                        cr.className = 'coord-rank';
+                        cr.style.color = isLight ? '#779556' : '#ebecd0';
+                        cr.textContent = rank;
+                        div.appendChild(cr);
+                    }
+                    if (rIdx === 7) {
+                        const cf = document.createElement('span');
+                        cf.className = 'coord-file';
+                        cf.style.color = isLight ? '#779556' : '#ebecd0';
+                        cf.textContent = file;
+                        div.appendChild(cf);
+                    }
+
+                    const p = boardArr[RANKS.indexOf(rank)][FILES.indexOf(file)];
+                    if (p) {
+                        const pieceKey = p.color + p.type.toUpperCase();
+                        if (PIECE_SVGS[pieceKey]) {
+                            div.insertAdjacentHTML('beforeend', PIECE_SVGS[pieceKey]);
+                        }
+                        if (inCheck && p.type === 'k' && p.color === turn) {
+                            div.classList.add('sq-check');
+                        }
+                    }
+
+                    if (legalTargets.has(sq)) {
+                        const dot = document.createElement('div');
+                        dot.className = 'legal-dot';
+                        div.appendChild(dot);
+                    } else if (legalCaptures.has(sq)) {
+                        const ring = document.createElement('div');
+                        ring.className = 'legal-ring';
+                        div.appendChild(ring);
+                    }
+
+                    boardEl.appendChild(div);
+                }
+            }
+        }
+
+        function renderBotMoveList() {
+            const listEl = document.getElementById('bot-move-list');
+            const countEl = document.getElementById('bot-move-count');
+            if (!listEl) return;
+            if (countEl) countEl.textContent = botHistory.length ? `(${botHistory.length})` : '';
+            if (!botHistory.length) {
+                listEl.innerHTML = `<p class="text-xs text-neutral-500 text-center py-8">Make a move on the board to start your game against Stockfish.</p>`;
+                return;
+            }
+            const rows = [];
+            for (let i = 0; i < botHistory.length; i += 2) {
+                const white = botHistory[i];
+                const black = botHistory[i + 1];
+                rows.push(`
+                    <div class="grid grid-cols-[26px_1fr_1fr] gap-1 items-center text-[11px] font-mono px-1 py-0.5 rounded hover:bg-[#211f1c]">
+                        <span class="text-neutral-500">${i / 2 + 1}.</span>
+                        <span class="text-neutral-200">${white ? escapeHtml(white.san) : ''}</span>
+                        <span class="text-neutral-300">${black ? escapeHtml(black.san) : ''}</span>
+                    </div>
+                `);
+            }
+            listEl.innerHTML = rows.join('');
+            listEl.scrollTop = listEl.scrollHeight;
+        }
+
+        function botStrengthShortLabel() {
+            if (botStrengthMode === 'max') return 'Maximum strength';
+            if (botStrengthMode === 'elo') {
+                const eloOpt = getBotUciOption('UCI_Elo');
+                const limitOpt = getBotUciOption('UCI_LimitStrength');
+                if (botReady && (!eloOpt || !limitOpt)) return `Skill ${clampBotSkill(botSkill)}`;
+                return `~${clampBotRating(botRating)} Elo cap`;
+            }
+            return `Skill ${clampBotSkill(botSkill)}/20`;
+        }
+
+        function updateBotPlayerBars() {
+            const topColor = botOrientation === 'w' ? 'b' : 'w';
+            const bottomColor = botOrientation === 'w' ? 'w' : 'b';
+
+            const setBar = (prefix, color) => {
+                const icon = document.getElementById(`bots-${prefix}-icon`);
+                const name = document.getElementById(`bots-${prefix}-name`);
+                const sub = document.getElementById(`bots-${prefix}-sub`);
+                const tag = document.getElementById(`bots-${prefix}-tag`);
+                if (!icon || !name || !sub) return;
+                const isBot = color === botSide();
+                icon.textContent = color === 'w' ? 'W' : 'B';
+                icon.className = color === 'w'
+                    ? 'w-6 h-6 rounded bg-[#f0f0f0] flex items-center justify-center text-xs font-bold text-neutral-900'
+                    : 'w-6 h-6 rounded bg-[#312e2b] flex items-center justify-center text-xs font-bold text-neutral-300';
+                name.textContent = isBot ? 'Stockfish' : 'You';
+                sub.textContent = isBot
+                    ? `(${botStrengthShortLabel()})`
+                    : `(${color === 'w' ? 'White' : 'Black'})`;
+                if (tag) {
+                    tag.textContent = isBot ? 'BOT' : 'YOU';
+                    tag.className = isBot
+                        ? 'px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-bold text-indigo-300 shrink-0'
+                        : 'px-2 py-0.5 rounded bg-[#81b64c]/20 border border-[#81b64c]/40 text-[10px] font-bold text-[#96bc4b] shrink-0';
+                }
+            };
+            setBar('top', topColor);
+            setBar('bottom', bottomColor);
+        }
+
+        function updateBotSideButtons() {
+            const whiteBtn = document.getElementById('bot-side-white');
+            const blackBtn = document.getElementById('bot-side-black');
+            if (!whiteBtn || !blackBtn) return;
+            whiteBtn.className = botPlayerColor === 'w'
+                ? 'px-3 py-1 rounded-lg text-xs font-bold bg-[#f0f0f0] text-neutral-900 transition'
+                : 'px-3 py-1 rounded-lg text-xs font-bold bg-[#2b2926] text-neutral-300 hover:bg-[#3a3632] transition';
+            blackBtn.className = botPlayerColor === 'b'
+                ? 'px-3 py-1 rounded-lg text-xs font-bold bg-[#f0f0f0] text-neutral-900 transition'
+                : 'px-3 py-1 rounded-lg text-xs font-bold bg-[#2b2926] text-neutral-300 hover:bg-[#3a3632] transition';
+        }
+
+        function buildBotRatingPresets() {
+            const wrap = document.getElementById('bot-rating-presets');
+            if (!wrap) return;
+            const base = [1320, 1600, 1800, 2000, 2200, 2500, 2800, 3190];
+            const values = [...new Set(base.map(v => clampBotRating(v)))].filter(v => v >= botEloRange.min && v <= botEloRange.max);
+            wrap.innerHTML = values.map(v => (
+                `<button type="button" onclick="setBotRatingPreset(${v})" class="px-1.5 py-0.5 rounded bg-[#2b2926] hover:bg-[#3a3632] border border-[#3d3935] text-[10px] font-mono text-neutral-300 transition">${v}</button>`
+            )).join('');
+        }
+
+        function updateBotStrengthControls() {
+            document.querySelectorAll('input[name="bot-strength-mode"]').forEach(radio => {
+                radio.checked = radio.value === botStrengthMode;
+            });
+            const eloControls = document.getElementById('bot-elo-controls');
+            const skillControls = document.getElementById('bot-skill-controls');
+            if (eloControls) eloControls.classList.toggle('hidden', botStrengthMode !== 'elo');
+            if (skillControls) skillControls.classList.toggle('hidden', botStrengthMode !== 'skill');
+
+            const slider = document.getElementById('bot-rating-slider');
+            const num = document.getElementById('bot-rating-number');
+            const ratingLabel = document.getElementById('bot-rating-value');
+            const ratingText = String(clampBotRating(botRating));
+            if (slider) {
+                slider.min = botEloRange.min;
+                slider.max = botEloRange.max;
+                slider.value = ratingText;
+            }
+            if (num) {
+                num.min = botEloRange.min;
+                num.max = botEloRange.max;
+                num.value = ratingText;
+            }
+            if (ratingLabel) ratingLabel.textContent = ratingText;
+
+            const rangeNote = document.getElementById('bot-rating-range-note');
+            if (rangeNote) {
+                const eloOpt = getBotUciOption('UCI_Elo');
+                const limitOpt = getBotUciOption('UCI_LimitStrength');
+                if (botReady && (!eloOpt || !limitOpt)) {
+                    rangeNote.textContent = 'This build does not expose UCI_Elo; the rating will be approximated with Skill Level.';
+                } else {
+                    rangeNote.textContent = `Engine rating range: ${botEloRange.min}–${botEloRange.max}.`;
+                }
+            }
+
+            const skillSlider = document.getElementById('bot-skill-slider');
+            const skillLabel = document.getElementById('bot-skill-value');
+            const skillText = String(clampBotSkill(botSkill));
+            if (skillSlider) skillSlider.value = skillText;
+            if (skillLabel) skillLabel.textContent = skillText;
+            buildBotRatingPresets();
+        }
+
+        function updateBotStatus() {
+            const statusEl = document.getElementById('bots-status-text');
+            const statusDot = document.getElementById('bot-status-dot');
+            const workerDot = document.getElementById('bot-worker-dot');
+            if (!statusEl) return;
+
+            let text = '';
+            let colorClass = 'text-neutral-200';
+            if (botEngineError) {
+                text = 'Stockfish failed to load — click New Game to retry';
+                colorClass = 'text-red-400';
+            } else if (botLoading) {
+                text = 'Loading Stockfish bot engine...';
+                colorClass = 'text-indigo-300';
+            } else if (!botReady) {
+                text = currentMainView === 'bots' ? 'Starting Stockfish...' : 'Open Play Bots to load Stockfish';
+                colorClass = 'text-neutral-400';
+            } else if (botGame.in_checkmate()) {
+                const humanWon = botGame.turn() === botSide();
+                text = humanWon ? 'Checkmate — You win!' : 'Checkmate — Stockfish wins';
+                colorClass = humanWon ? 'text-emerald-400' : 'text-red-400';
+            } else if (botGame.in_draw()) {
+                text = 'Draw — game over';
+                colorClass = 'text-amber-300';
+            } else if (botThinking) {
+                text = `Stockfish is thinking${botInfoText ? ` (${botInfoText})` : '...'}`;
+                colorClass = 'text-amber-300';
+            } else if (botGame.turn() === botPlayerColor) {
+                text = botGame.in_check() ? 'Your move — you are in check' : 'Your move';
+                colorClass = botGame.in_check() ? 'text-red-400' : 'text-[#96bc4b]';
+            } else {
+                text = 'Stockfish to move';
+                colorClass = 'text-amber-300';
+            }
+            statusEl.textContent = text;
+            statusEl.className = `text-xs font-bold ${colorClass}`;
+
+            const dotCls = botEngineError
+                ? 'w-2.5 h-2.5 rounded-full bg-red-500 shrink-0'
+                : (botReady
+                    ? 'w-2.5 h-2.5 rounded-full bg-[#81b64c] shrink-0'
+                    : 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0');
+            if (statusDot) statusDot.className = dotCls;
+            if (workerDot) workerDot.className = dotCls;
+        }
+
+        function buildBotEngineOptions() {
+            const sel = document.getElementById('bot-engine-select');
+            if (!sel) return;
+            const groups = [
+                { key: 'full', label: 'Full builds (real NNUE, large download)' },
+                { key: 'lite', label: 'Lite builds (fast loading)' },
+                { key: 'dev', label: 'Development build' },
+                { key: 'legacy', label: 'Legacy' }
+            ];
+            sel.innerHTML = groups.map(g => {
+                const opts = Object.entries(ENGINE_CONFIGS)
+                    .filter(([, c]) => c.group === g.key)
+                    .map(([k, c]) => `<option value="${k}">${escapeHtml(c.label)}</option>`)
+                    .join('');
+                return opts ? `<optgroup label="${g.label}">${opts}</optgroup>` : '';
+            }).join('');
+            sel.value = ENGINE_CONFIGS[botEngineKey] ? botEngineKey : 'stockfish-19';
+        }
+
+        function getDevEngineOptionLabel() {
+            const base = 'Stockfish Dev (latest WASM build)';
+            const suffix = isDevWasmAvailable() ? '' : ' — needs COOP/COEP';
+            return (latestDevRelease ? `${base} — upstream ${latestDevRelease.tag}` : base) + suffix;
+        }
+
+        function updateDevEngineLabels() {
+            const label = getDevEngineOptionLabel();
+            const botOpt = document.querySelector('#bot-engine-select option[value="stockfish-dev"]');
+            if (botOpt) botOpt.textContent = label;
+            const mainOpt = document.querySelector('#stockfish-version option[value="stockfish-dev"]');
+            if (mainOpt) mainOpt.textContent = label;
+            const mainNote = document.getElementById('dev-release-note');
+            const botNote = document.getElementById('bot-dev-release-note');
+            const devOk = isDevWasmAvailable();
+            const availability = devOk
+                ? 'The dev option loads the newest browser WASM dev build available from @lichess-org/stockfish-web.'
+                : 'The dev WASM build requires cross-origin isolation (COOP + COEP headers), so it cannot run from file://; here it shows the latest upstream dev release only. Use Stockfish 19 Full for maximum local strength.';
+            if (latestDevRelease) {
+                const date = latestDevRelease.publishedAt
+                    ? new Date(latestDevRelease.publishedAt).toLocaleDateString()
+                    : '';
+                const text = `Latest upstream Stockfish dev release: ${latestDevRelease.tag}${date ? ` (${date})` : ''}. ${availability}`;
+                if (mainNote) {
+                    mainNote.textContent = text;
+                    mainNote.classList.remove('hidden');
+                }
+                if (botNote) {
+                    botNote.textContent = `Latest upstream dev release: ${latestDevRelease.tag}${date ? ` (${date})` : ''} · ${devOk ? 'loads newest WASM dev build.' : 'WASM dev build needs COOP/COEP headers.'}`;
+                    botNote.classList.remove('hidden');
+                }
+            } else {
+                if (mainNote) {
+                    mainNote.textContent = availability;
+                    mainNote.classList.remove('hidden');
+                }
+                if (botNote) {
+                    botNote.textContent = devOk
+                        ? 'Loads the newest browser WASM dev build available.'
+                        : 'Latest dev release cannot be fetched offline · WASM dev build needs COOP/COEP headers.';
+                    botNote.classList.remove('hidden');
+                }
+            }
+            const engineLabel = document.getElementById('engine-version-label');
+            if (engineLabel && engineVersion === 'stockfish-dev') {
+                engineLabel.textContent = `Engine: ${label}`;
+            }
+            if (botEngineKey === 'stockfish-dev') updateBotEngineNote();
+        }
+
+        async function fetchLatestStockfishDevRelease() {
+            try {
+                const resp = await fetch('https://api.github.com/repos/official-stockfish/Stockfish/releases?per_page=10', {
+                    headers: { 'Accept': 'application/vnd.github+json' }
+                });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const releases = await resp.json();
+                const dev = Array.isArray(releases)
+                    ? releases.find(r => r && typeof r.tag_name === 'string' && r.tag_name.startsWith('stockfish-dev-'))
+                    : null;
+                if (!dev) throw new Error('No dev release found');
+                latestDevRelease = {
+                    tag: dev.tag_name.replace(/^stockfish-dev-/, 'dev-'),
+                    fullTag: dev.tag_name,
+                    publishedAt: dev.published_at || ''
+                };
+            } catch (e) {
+                latestDevRelease = null;
+            }
+            updateDevEngineLabels();
+        }
+
+        function onBotEngineSelectChange(value) {
+            const cfg = ENGINE_CONFIGS[value];
+            if (!cfg || value === botEngineKey) return;
+            if (value === 'stockfish-dev' && !isDevWasmAvailable()) {
+                const sel = document.getElementById('bot-engine-select');
+                if (sel) sel.value = botEngineKey;
+                showToast('Stockfish Dev WASM needs COOP/COEP headers; use Stockfish 19 Full for max strength in bots.', 'error');
+                return;
+            }
+            botEngineKey = value;
+            saveBotSettings();
+            cancelBotSearch();
+            clearBotLoadTimer();
+            if (botWorker) {
+                terminateEngineWorker(botWorker);
+                botWorker = null;
+            }
+            botReady = false;
+            botLoading = false;
+            botEngineError = false;
+            botThinking = false;
+            botActiveSearch = null;
+            botUciOptions = {};
+            botInfoText = '';
+            botEngineName = cfg.shortLabel || cfg.label;
+            botEloRange = { min: 1320, max: 3190 };
+            buildBotEngineOptions();
+            updateBotUI();
+            ensureBotWorker();
+            showToast(`Bot engine: ${cfg.label}${cfg.group === 'full' || cfg.group === 'dev' ? ' — large download starting' : ''}`, 'info');
+        }
+
+        function updateBotEngineNote() {
+            const note = document.getElementById('bot-engine-note');
+            const badge = document.getElementById('bot-strength-badge');
+            const nameEl = document.getElementById('bot-engine-name');
+            const sizeEl = document.getElementById('bot-engine-size-hint');
+            const cfg = ENGINE_CONFIGS[botEngineKey] || ENGINE_CONFIGS['stockfish-19'];
+            const displayName = botEngineName || cfg.shortLabel || cfg.label;
+            if (nameEl) nameEl.textContent = displayName;
+            if (sizeEl) sizeEl.textContent = cfg.sizeHint || '';
+            if (badge) badge.textContent = botStrengthShortLabel();
+            if (!note) return;
+            if (botEngineError) {
+                note.textContent = `${displayName} failed to load. Check your connection and click New Game to retry.`;
+            } else if (botLoading) {
+                note.textContent = `Loading ${cfg.label} in a dedicated bot worker${cfg.group === 'full' || cfg.group === 'dev' ? ' — this is a large download, please wait...' : '...'}`;
+            } else if (botReady) {
+                let text = `Bot worker ready · ${botEngineName || cfg.label} · isolated from analysis/review.`;
+                if (botEngineKey === 'stockfish-dev' && latestDevRelease) {
+                    text += ` Latest upstream dev release: ${latestDevRelease.tag}.`;
+                }
+                note.textContent = text;
+            } else {
+                note.textContent = 'Bot engine loads when you open Play Bots.';
+            }
+        }
+
+        function updateBotUI() {
+            updateBotStrengthControls();
+            updateBotSideButtons();
+            updateBotPlayerBars();
+            updateBotStatus();
+            updateBotEngineNote();
+        }
+
+        function onBotModeChange() {
+            const checked = document.querySelector('input[name="bot-strength-mode"]:checked');
+            if (!checked) return;
+            botStrengthMode = checked.value;
+            commitBotStrengthSettings();
+        }
+
+        function onBotRatingInput(value) {
+            botRating = clampBotRating(value);
+            const ratingLabel = document.getElementById('bot-rating-value');
+            const num = document.getElementById('bot-rating-number');
+            if (ratingLabel) ratingLabel.textContent = String(botRating);
+            if (num) num.value = String(botRating);
+        }
+
+        function onBotRatingNumberInput(value) {
+            const n = Number(value);
+            const min = botEloRange.min;
+            const max = botEloRange.max;
+            if (!Number.isFinite(n) || n < min || n > max || !Number.isInteger(n)) {
+                showToast(`Enter a whole-number Elo between ${min} and ${max} (Stockfish's supported limits).`, 'error');
+                const num = document.getElementById('bot-rating-number');
+                if (num) num.value = String(clampBotRating(botRating));
+                return;
+            }
+            botRating = n;
+            commitBotStrengthSettings();
+        }
+
+        function onBotSkillInput(value) {
+            botSkill = clampBotSkill(value);
+            const skillLabel = document.getElementById('bot-skill-value');
+            if (skillLabel) skillLabel.textContent = String(botSkill);
+        }
+
+        function setBotRatingPreset(value) {
+            botRating = clampBotRating(value);
+            commitBotStrengthSettings();
+        }
+
+        function commitBotStrengthSettings() {
+            botRating = clampBotRating(botRating);
+            botSkill = clampBotSkill(botSkill);
+            saveBotSettings();
+            updateBotUI();
+            if (botActiveSearch) cancelBotSearch();
+            if (botReady) maybeStartBotMove();
+        }
+
+        function switchMainView(view) {
+            if (view !== 'analysis' && view !== 'bots') return;
+            currentMainView = view;
+            const analysisMain = document.getElementById('analysis-main');
+            const botsMain = document.getElementById('bots-main');
+            if (analysisMain) analysisMain.classList.toggle('hidden', view !== 'analysis');
+            if (botsMain) botsMain.classList.toggle('hidden', view !== 'bots');
+
+            const activeCls = 'px-3 py-1.5 rounded-md bg-[#81b64c] text-white text-xs font-bold transition';
+            const inactiveCls = 'px-3 py-1.5 rounded-md text-neutral-300 hover:text-white text-xs font-bold transition';
+            const aBtn = document.getElementById('view-btn-analysis');
+            const bBtn = document.getElementById('view-btn-bots');
+            if (aBtn) aBtn.className = view === 'analysis' ? activeCls : inactiveCls;
+            if (bBtn) bBtn.className = view === 'bots' ? activeCls : inactiveCls;
+
+            if (view === 'bots') {
+                ensureBotWorker();
+                renderBotBoard();
+                renderBotMoveList();
+                updateBotUI();
+                maybeStartBotMove();
+            } else {
+                renderBoard();
+                updateBotUI();
+            }
+        }
+
+        /* =========================================================
          *  Tabs, Toasts & Keyboard Shortcuts
          * ========================================================= */
         function switchTab(tab) {
@@ -4268,6 +5480,11 @@
 
         document.addEventListener('keydown', (e) => {
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+            if (currentMainView === 'bots') {
+                if (e.key === 'Escape' && botPendingPromotion) { cancelBotPromotion(); return; }
+                if (e.key.toLowerCase() === 'f') flipBotBoard();
+                return;
+            }
             if (e.key === 'Escape' && pendingPromotion) { cancelPromotion(); return; }
             if (e.key === 'ArrowLeft') { e.preventDefault(); prevMove(); }
             else if (e.key === 'ArrowRight') { e.preventDefault(); nextMove(); }
@@ -4318,6 +5535,13 @@
             renderBoard();
             renderMoveList();
             updateDepthUI();
+            loadBotSettings();
+            buildBotEngineOptions();
+            renderBotBoard();
+            renderBotMoveList();
+            updateBotUI();
+            updateDevEngineLabels();
+            fetchLatestStockfishDevRelease();
             initStockfishWorker(engineVersion);
         });
     </script>
